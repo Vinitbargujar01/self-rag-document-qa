@@ -13,7 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ENV_PREFIX = "SELFRAG_"
@@ -25,20 +25,42 @@ class Settings(BaseModel):
     # --- identity (single local user; every record still carries owner_id) ---
     default_owner_id: str = "local"
 
-    # --- LLM provider and models (confirm ids with scripts/list_models.py) ---
+    # --- LLM provider and models, one per role (decision D-012) ---
     llm_provider: Literal["google"] = "google"
-    generator_model: str = "gemini-3.8-flash"
-    grader_model: str = "gemini-3.8-flash"  # IsREL, IsUSE, analyze_query, rewrite
-    issup_model: str = "gemini-3.8-flash"  # rule 16: may differ from the generator
-    judge_model: str = "gemini-3.6-flash"  # RAGAS judge: different model, same family
+    analyze_model: str = "gemini-3.5-flash-lite"
+    isrel_model: str = "gemini-3.5-flash-lite"  # pending the IsREL experiment (D-023)
+    generator_model: str = "gemini-3.5-flash-lite"
+    issup_model: str = "gemini-3.5-flash-lite"  # rule 16: may differ from the generator
+    isuse_model: str = "gemini-3.5-flash-lite"
+    rewrite_model: str = "gemini-3.5-flash-lite"
+    summarizer_model: str = "gemini-3.5-flash-lite"
+    judge_model: str = "gemini-3.5-flash-lite"  # D-022: gemma-4-31b-it if it passes 4.2
     temperature: float = 0.0
+    # Models with a 20 requests/day free quota: unusable for this project (D-012).
+    blocked_models: tuple[str, ...] = (
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3-flash",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+    )
 
     # Shadow cost: paid-tier USD per 1M tokens, logged even though the free tier is $0.
-    # Source: aistudio.google.com/docs/pricing, read 2026-11-25 (prices change 2027-01-01).
-    shadow_price_input_per_m: float = 0.75
-    shadow_price_output_per_m: float = 3.75
+    # Source: aistudio.google.com/docs/pricing, read 2026-11-25 (gemini-3.5-flash-lite).
+    shadow_price_input_per_m: float = 0.30
+    shadow_price_output_per_m: float = 2.50
 
-    # --- free-tier rate limiting ---
+    # --- free-tier rate limits per model: (requests/min, input tokens/min, requests/day) ---
+    # From the owner's AI Studio rate-limit page, 2026-11-25 (D-021). Limits are per project;
+    # requests/day resets at midnight Pacific time.
+    model_limits: dict[str, tuple[int, int, int]] = Field(
+        default_factory=lambda: {
+            "gemini-3.5-flash-lite": (15, 250_000, 500),
+            "gemma-4-26b-a4b-it": (30, 16_000, 14_400),
+            "gemma-4-31b-it": (30, 16_000, 14_400),
+        }
+    )
+    daily_budget_fraction: float = 0.9  # stop at 90% of requests/day (450 of 500)
     max_llm_concurrency: int = 2
     max_llm_retries: int = 5
     backoff_base_seconds: float = 2.0
@@ -51,6 +73,7 @@ class Settings(BaseModel):
 
     # --- chunking (decision D-003: sized for BGE's 512-token window) ---
     chunk_target_tokens: int = 400  # includes the title/section prefix
+    chunk_max_tokens: int = 480  # hard limit; leaves room for [CLS]/[SEP] under 512
     chunk_overlap_ratio: float = 0.12
     pipeline_version: str = "1"
 
@@ -86,8 +109,8 @@ class Settings(BaseModel):
         default_factory=lambda: {"cross_encoder": 0.5, "none": 0.0}
     )
 
-    # --- dev/eval LLM cache (decision D-004): never used for live answers ---
-    llm_cache_enabled: bool = False
+    # --- on-disk LLM response cache (decision D-004, revised): reruns spend no quota ---
+    llm_cache_enabled: bool = True
 
     # --- tracing ---
     langsmith_enabled: bool = False  # opt-in: sends document text to a third party
@@ -96,6 +119,30 @@ class Settings(BaseModel):
     storage_dir: Path = PROJECT_ROOT / "storage"
     corpus_dir: Path = PROJECT_ROOT / "eval" / "corpus"
     golden_path: Path = PROJECT_ROOT / "eval" / "golden.jsonl"
+
+    @model_validator(mode="after")
+    def _check_models(self) -> Settings:
+        for field in ROLE_MODEL_FIELDS:
+            model = getattr(self, field)
+            if model in self.blocked_models:
+                raise ValueError(f"{field}={model} is blocked (20 requests/day free quota)")
+            if model not in self.model_limits:
+                raise ValueError(f"{field}={model} has no entry in model_limits")
+        if not self.chunk_target_tokens <= self.chunk_max_tokens < self.embedding_max_tokens:
+            raise ValueError("need chunk_target_tokens <= chunk_max_tokens < embedding_max_tokens")
+        return self
+
+
+ROLE_MODEL_FIELDS = (
+    "analyze_model",
+    "isrel_model",
+    "generator_model",
+    "issup_model",
+    "isuse_model",
+    "rewrite_model",
+    "summarizer_model",
+    "judge_model",
+)
 
 
 def _env_overrides() -> dict[str, str]:

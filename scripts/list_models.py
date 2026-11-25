@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from google import genai  # noqa: E402
 
-from app.config import get_settings  # noqa: E402
+from app.config import ROLE_MODEL_FIELDS, get_settings  # noqa: E402
 
 
 def main() -> int:
@@ -36,18 +36,13 @@ def main() -> int:
     for name in sorted(available):
         print(f"  {name}")
     s = get_settings()
-    configured = {
-        "generator_model": s.generator_model,
-        "grader_model": s.grader_model,
-        "issup_model": s.issup_model,
-        "judge_model": s.judge_model,
-    }
+    configured = {field: getattr(s, field) for field in ROLE_MODEL_FIELDS}
     ok = True
     print("\nConfigured models:")
     for field, name in configured.items():
         found = name in available
         ok &= found
-        print(f"  {field:16} {name:28} {'OK' if found else 'NOT AVAILABLE'}")
+        print(f"  {field:17} {name:28} {'OK' if found else 'NOT AVAILABLE'}")
     print("\nNote: this lists models, not free-tier quotas. Check RPM/RPD in AI Studio.")
     return 0 if ok else 1
 

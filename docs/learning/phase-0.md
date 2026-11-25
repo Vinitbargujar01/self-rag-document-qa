@@ -53,3 +53,8 @@ OK: SPEC.md matches the approved version (b7ded423d5e7...)
 1. BGE-small reads at most 512 tokens. What would silently go wrong if we kept 1000-token chunks, and which metric would reveal it?
 2. How is a *trap* question different from an *unanswerable* one, and what is the correct behavior for each?
 3. Why does the quote check normalize text before matching, and why do we still refuse fuzzy matching?
+
+## Addendum (after the owner's review, 2026-11-25)
+- Checkpoints: 3 of 3 correct. Extra nuance for Q1: the cross-encoder reranker also truncates at 512 tokens, so a long chunk found by keyword search would still be scored only on its first half.
+- Changes: all roles moved to gemini-3.5-flash-lite (D-012), with rate limits, a daily budget and an on-disk cache (D-004, D-021). Chunk hard maximum 480 tokens (D-003). Citation locators per format (D-019); newer information vs conflict (D-020); C06 rubric (D-024); request budget per phase (D-025).
+- The judge model is pending the Gemma structured-output test in stage 4.2 (D-022).

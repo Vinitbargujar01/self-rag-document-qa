@@ -10,8 +10,8 @@ amendments live here.
 |----|----------|-----|
 | D-001 | IsREL has two modes: `batched` (one call returns one decision per chunk) and `per_chunk` (parallel, concurrency 2). Default `batched` until the benchmark compares them. Amends rule 12. | Free-tier RPM: per-chunk grading costs 6 calls per pass. |
 | D-002 | `max_revisions` is global per question (not per pass). `MAX_LLM_CALLS_PER_QUESTION = 20`. | Bounds the worst case to about 26 calls before the cap; the typical path is 5 to 10. |
-| D-003 | Chunks of about 400 tokens (prefix included), 12% overlap, counted with the embedding model's tokenizer. Amends "500 to 1000 tokens". | BGE-small and bge-reranker-base truncate input at 512 tokens. |
-| D-004 | (a) A SQLite LLM-response cache for dev/eval only, off by default, never used for live answers. (b) The RAGAS judge is a different Gemini model (`gemini-3.6-flash`) than the generator, reported as "same family". | Daily free quota vs repeated eval runs; no independent free judge exists. |
+| D-003 | **Spec change (approved 2026-11-25, refined).** Chunks target 400 BGE tokens including the title/section prefix, hard maximum 480 (room for [CLS]/[SEP] under 512), 12% overlap (about 48 tokens), counted with BGE's own tokenizer. Replaces "500 to 1000 tokens". Test: `test_no_chunk_exceeds_embedding_limit` (Phase 1). | BGE-small and bge-reranker-base silently truncate input at 512 tokens. |
+| D-004 | **Revised 2026-11-25.** An on-disk SQLite LLM-response cache, on by default everywhere. Key = sha256(model, messages, temperature, output schema JSON, prompt version). | At temperature 0 the same inputs give the same output; reruns must spend no quota. |
 | D-007 | Rule 11 reads: every document-derived statement carries a verified citation; chat answers name their database source; not-found answers say what was searched. | Chat and not-found answers have nothing to cite. |
 | D-008 | Confidence score thresholds are stored per reranker. | Scores from different rerankers aren't comparable. |
 | D-009 | Extra state fields: `doc_ids`, `verified_statements`, `rerank_scores`, `confidence`, `citations`, `chat_history` (Phase 5), `comparison_targets`. | Needed by the document filter, the fallback, confidence, and comparison. |
@@ -24,12 +24,24 @@ amendments live here.
 
 | ID | Decision | Why |
 |----|----------|-----|
-| D-005 | Page rules: PDF = physical page; DOCX = explicit page breaks + 1 (python-docx has no layout pages); TXT/MD = page 1, located by section path. | DOCX/TXT/MD have no fixed pages. |
-| D-012 | Default models (confirmed from aistudio.google.com/docs on 2026-11-25): generator, graders and IsSUP use `gemini-3.8-flash`; the judge uses `gemini-3.6-flash`. The free-tier RPM/RPD for text models isn't published on those pages, so concurrency stays at 2 until we see real limits. Shadow price $0.75/$3.75 per 1M tokens (it doubles on 2027-01-01). | Spec: confirm free model names from Google's docs. |
+| D-005 | *Superseded by D-019.* (Was: DOCX page = explicit page breaks + 1; TXT/MD = page 1.) | |
+| D-012 | **Revised 2026-11-25 (owner).** Every LLM role (analyze, generator, IsSUP, IsUSE, rewrite, summarizer, judge) uses `gemini-3.5-flash-lite`; IsREL pending D-023. Models with a 20 requests/day free quota (gemini-3.8-flash, 3.6-flash, 3-flash, 2.5-flash, 2.5-flash-lite) are in `blocked_models` and rejected by the config validator. Shadow price $0.30/$2.50 per 1M tokens. | The owner's rate-limit page: 3.8/3.6 Flash allow only 20 requests/day. |
 | D-015 | uv project without packaging (`package = false`), code in `app/`. The key is loaded with `uv run --env-file .env` (no python-dotenv). | No extra dependency; the key comes only from the environment. |
 | D-016 | Facts are stored as JSON, not YAML. | No new direct dependency. |
 | D-017 | SPEC.md integrity is a SHA-256 in docs/SPEC.sha256, checked by `scripts/check_spec.py` and a test. | Makes "never change the spec silently" checkable. |
 | D-018 | `print` is banned in `app/` by ruff rule T20; scripts and eval may print. | Coding style: logging, not print. |
+
+## Added 2026-11-25 (approved with the Phase 0 wrap-up plan)
+
+| ID | Decision | Why |
+|----|----------|-----|
+| D-019 | **Spec change to "[file, p.N]".** Citation locator by format: PDF `[file, p.N]` (section in metadata); DOCX `[file, § Heading > Subheading]`; MD `[file, § Heading]`; TXT `[file, lines 12–13]`. A benchmark hit = same file and same page (PDF), same section (DOCX/MD), or overlapping lines (TXT). DOCX page-break indexes are kept internally only. | Word pages depend on layout; MD/TXT have no pages. |
+| D-020 | **Newer information vs conflict.** If two sources give *dated* values for the same thing: answer with the newest value first, mention the older one as superseded, cite both (tag `newer_info`). If the dates are unknown or not comparable: state both values, pick neither, cite both (tag `conflict`). Corpus: report p.3 says "As of 30 June 2025" for PX-114's 220,000, so the log's 2025-12-15 entry (240,000) is newer (A19, C02, C04 → `newer_info`). Warranty (A18, C01) stays `conflict`. | Owner request; makes the expected behavior testable. |
+| D-021 | **Rate limiting.** Per-model sliding-window limiters for requests/minute and *input* tokens/minute, plus a persistent daily request counter (Pacific-time day) that stops at `daily_budget_fraction` (0.9) of requests/day. Limits from the owner's AI Studio page: flash-lite 15 / 250K / 500; gemma-4-26b-a4b-it and gemma-4-31b-it 30 / 16K / 14,400. Units verified at aistudio.google.com/docs/rate-limits: "Tokens per minute (input)"; RPD resets at midnight Pacific; limits are per project. | Free-tier limits. |
+| D-022 | **Judge model (pending the 4.2 test).** Judge = `gemma-4-31b-it` if it passes the structured-output check; otherwise flash-lite, reported as "self-judged" (a recorded deviation from "judge different from generator"). | The owner's model rule makes judge = generator. |
+| D-023 | **IsREL experiment (stage 4.2).** (a) List-wise flash-lite, one call per question, vs (b) per-chunk `gemma-4-26b-a4b-it` (thinking minimal). Report accuracy, requests, tokens and time. (a) is the default and fallback; (b) is adopted only if it wins and parses ≥95% of the time. | Owner request; Gemma's 16K TPM and its structured output are unknowns. |
+| D-024 | **Rubrics.** Golden questions may carry a `rubric`. C06: 2 pts Corvel batch ↔ supplier risk; 2 pts outage/G-2 ↔ CEO letter setback; 1 pt cites both documents with valid locators; 1 pt nothing beyond the documents; penalty (fail) for an invented causal link. Pass ≥ 4/6 with no penalty. | Multi-fact synthesis can't be scored by exact match. |
+| D-025 | **Request budget per phase** (flash-lite, 450/day): P0 0; P1 ≤40; P2 ≤220; P3 0; P4 ~400 + ~75 Gemma over ≥2 days; P5 ~80; P6 ~60; P7 ~2,000 generation + ~1,150 judge over 7–8 days (days 1–2 Self-RAG full, 3–4 vector-only, 5–6 ablations, 7–8 RAGAS); P8 ~50; P9 ~10. | Spread work under the daily limit; the cache makes reruns free. |
 
 ## Design rule tracker
 

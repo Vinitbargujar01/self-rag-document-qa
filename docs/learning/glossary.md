@@ -21,3 +21,8 @@ One line per concept, added in the phase where it first appears.
 - **RPM / RPD:** requests per minute / per day, the rate limits of the free tier.
 - **Shadow cost:** what a call would cost at paid prices, logged even though the free tier charges $0.
 - **Lockfile (uv.lock):** the exact versions of every installed package, so the environment can be rebuilt identically.
+- **TPM (tokens per minute, input):** Gemini's free tier counts only *input* tokens against this limit; RPD resets at midnight Pacific time, and limits apply per project.
+- **Daily budget:** our own stop line below the provider's daily limit (90%, so 450 of 500), so a run never hits the hard wall mid-question.
+- **Newer information (`newer_info`):** two sources give dated values for the same thing; answer with the newest, mention the older as superseded, cite both. Without dates it is a **conflict**: state both, pick neither.
+- **Rubric:** a points checklist for grading an answer that can't be matched word for word (e.g. a multi-document synthesis).
+- **Response cache:** stored LLM outputs keyed by everything that affects them (model, prompt, temperature, schema), so an identical rerun costs no request.

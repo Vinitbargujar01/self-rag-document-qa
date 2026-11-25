@@ -1,4 +1,7 @@
-from app.config import Settings, get_settings
+import pytest
+from pydantic import ValidationError
+
+from app.config import ROLE_MODEL_FIELDS, Settings, get_settings
 
 
 def test_caps_match_rule_13() -> None:
@@ -24,14 +27,37 @@ def test_retrieval_ranges_follow_spec() -> None:
 def test_env_override(monkeypatch) -> None:
     get_settings.cache_clear()
     monkeypatch.setenv("SELFRAG_MAX_LLM_CALLS_PER_QUESTION", "7")
-    monkeypatch.setenv("SELFRAG_ISSUP_MODEL", "some-other-model")
+    monkeypatch.setenv("SELFRAG_ISSUP_MODEL", "gemma-4-31b-it")
     try:
         s = get_settings()
         assert s.max_llm_calls_per_question == 7
-        assert s.issup_model == "some-other-model"
+        assert s.issup_model == "gemma-4-31b-it"
     finally:
         get_settings.cache_clear()
 
 
 def test_no_secret_fields() -> None:
     assert not any("key" in name or "secret" in name for name in Settings.model_fields)
+
+
+def test_no_role_uses_a_20_rpd_model() -> None:
+    s = Settings()
+    for field in ROLE_MODEL_FIELDS:
+        assert getattr(s, field) not in s.blocked_models
+        assert getattr(s, field) in s.model_limits
+
+
+def test_blocked_model_is_rejected() -> None:
+    with pytest.raises(ValidationError, match="blocked"):
+        Settings(generator_model="gemini-3.8-flash")
+
+
+def test_daily_budget_stops_before_limit() -> None:
+    s = Settings()
+    rpd = s.model_limits["gemini-3.5-flash-lite"][2]
+    assert int(rpd * s.daily_budget_fraction) == 450
+
+
+def test_chunk_max_fits_embedding_window() -> None:
+    s = Settings()
+    assert s.chunk_target_tokens <= s.chunk_max_tokens < s.embedding_max_tokens
