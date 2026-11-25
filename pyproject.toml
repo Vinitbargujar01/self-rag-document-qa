@@ -1,0 +1,43 @@
+[project]
+name = "self-rag"
+version = "0.1.0"
+description = "Self-RAG document Q&A over your own documents, with verified citations."
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "langchain-google-genai>=4.5.2",
+    "pydantic>=2.14.4",
+    "pymupdf>=2.1",
+    "python-docx>=1.2.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-m 'not live'"
+filterwarnings = ["ignore:builtin type .* has no __module__ attribute:DeprecationWarning"]
+markers = [
+    "live: calls a real LLM API (opt-in: uv run pytest -m live)",
+    "security: security tests (rules 19-21, malformed uploads)",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N", "SIM", "T20"]  # T20 bans print(): use logging
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/*" = ["T20"]
+"scripts/build_corpus.py" = ["T20", "E501"]  # corpus text is data
+"eval/*" = ["T20"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
