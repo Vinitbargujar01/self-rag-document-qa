@@ -4,8 +4,11 @@ scripts/run_baseline.py only parses flags and wires the real objects.
 Safety rules:
 - a live stage needs max_requests and max_llm_retries = 0;
 - the cap counts requests sent (failed attempts too); cache hits are free;
-- every failure ends the run and is recorded; a run won't start when more than
-  baseline_max_failures_per_day failures are recorded for the current Pacific day;
+- every failure is recorded. A 503 skips its question (not re-sent in this run), waits
+  circuit_cooldown_seconds so the breaker is closed, and the run goes on (D-043). Any other
+  error, baseline_max_consecutive_failures in a row or baseline_max_failures_per_run in one
+  run end it. A run won't start when more than baseline_max_failures_per_day failures are
+  recorded for the current Pacific day;
 - resume order: the results file first (no call at all), the cache second;
 - the summary guard stops the run if any document's summary_* fields change.
 """
@@ -30,7 +33,15 @@ from app.baseline import (
     build_messages,
     format_locator,
 )
-from app.llm import LLMClient, Messages, Role, UsageStore, cache_key, provider_error
+from app.llm import (
+    LLMClient,
+    Messages,
+    Role,
+    UsageStore,
+    cache_key,
+    provider_error,
+    provider_status,
+)
 from app.prompts import BASELINE_GEN_VERSION, JUDGE_VERSION
 from eval.judge import JudgeVerdict, judge_messages
 from eval.metrics import all_facts_covered, hit_at_k, reciprocal_rank
@@ -50,11 +61,13 @@ class RunReport:
     done: list[str] = field(default_factory=list)  # completed in this run (sent or cached)
     already_done: list[str] = field(default_factory=list)  # found in the results file
     skipped: list[str] = field(default_factory=list)  # judge: no answer to grade yet
+    failed: list[str] = field(default_factory=list)  # failed in this run (in the ledger)
     sent: int = 0  # requests sent in this run, failed attempts included
     cached: int = 0  # answered from the LLM cache (no request)
     would_send: int = 0  # dry run only
-    stopped: str | None = None  # cap | failure | failure_limit | summary_changed
-    error: str | None = None
+    # cap | failure | failures_in_a_row | failures_per_run | failure_limit | summary_changed
+    stopped: str | None = None
+    error: str | None = None  # the last failure's provider text
 
 
 def format_plan(report: RunReport) -> str:
@@ -152,6 +165,17 @@ def _is_cached(llm: LLMClient, role: Role, schema: type[BaseModel], messages, ve
     return llm.usage.cache_get(key) is not None
 
 
+def _stop_reason(exc: Exception, in_a_row: int, in_run: int, settings) -> str | None:
+    """Why a failure ends the run, or None to skip the question and go on (D-043)."""
+    if provider_status(exc) != 503:
+        return "failure"
+    if in_a_row >= settings.baseline_max_consecutive_failures:
+        return "failures_in_a_row"
+    if in_run >= settings.baseline_max_failures_per_run:
+        return "failures_per_run"
+    return None
+
+
 @dataclass
 class _Job:
     question: GoldenQuestion
@@ -181,6 +205,7 @@ def _run(
         return report
     guard = summary_snapshot() if summary_snapshot else None
     start = llm.requests_sent
+    in_a_row = 0
     for job in jobs:
         cached = _is_cached(llm, role, schema, job.messages, version)
         if dry_run:
@@ -192,12 +217,17 @@ def _run(
             break
         try:
             row = job.call()
-        except Exception as exc:  # noqa: BLE001 - every failure ends the run (D-039)
-            report.sent = llm.requests_sent - start
-            report.stopped = "failure"
+        except Exception as exc:  # noqa: BLE001 - every failure is recorded (D-039, D-043)
             report.error = getattr(exc, "provider_error", None) or provider_error(exc)
             ledger.record(stage, job.question.id, report.error)
-            return report
+            report.failed.append(job.question.id)
+            in_a_row += 1
+            report.stopped = _stop_reason(exc, in_a_row, len(report.failed), llm.settings)
+            if report.stopped:
+                break
+            llm.clock.sleep(llm.settings.circuit_cooldown_seconds)  # let the breaker close
+            continue
+        in_a_row = 0
         _append(out, row)
         report.done.append(job.question.id)
         report.cached += row["cached"]

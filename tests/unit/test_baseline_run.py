@@ -1,6 +1,7 @@
-"""Phase 2 runner safety (D-039): a required request cap that counts failed attempts but not
-cache hits, retries 0, every failure ends the run, a failure total across reruns (stop for
-the Pacific day above 10), the summary guard, resume from the results file first and the
+"""Phase 2 runner safety (D-039, D-043): a required request cap that counts failed attempts
+but not cache hits, retries 0, a 503 skips its question and the run goes on (any other error,
+2 failures in a row or 5 in one run end it), a failure total across reruns (stop for the
+Pacific day above 25), the summary guard, resume from the results file first and the
 cache second, latency stored per answer (null when unknown), and a dry run that reports
 what it would send. The judge never sees the documents (D-038)."""
 
@@ -146,20 +147,51 @@ def test_cache_hits_do_not_count_toward_the_cap(answer_llm, tmp_path) -> None:
 # ------------------------------------------------------------------- failures
 
 
-def test_a_failure_counts_as_a_request_and_ends_the_run(answer_llm, fake_clock, tmp_path):
-    llm, backend = answer_llm(FakeAnswerBackend(fail_calls={2}, clock=fake_clock))
+def test_a_503_is_recorded_skipped_and_the_run_continues(answer_llm, fake_clock, tmp_path):
+    """D-043: a 503 skips that question (never re-sent in the same run), waits for the
+    circuit to close, and the run goes on to the next question."""
+    llm, backend = answer_llm(
+        FakeAnswerBackend(fail_calls={2}, clock=fake_clock), circuit_cooldown_seconds=60
+    )
+    report = gen(llm, qs("A", "B", "C"), tmp_path, max_requests=5)
+    assert len(backend.calls) == 3 and report.sent == 3
+    assert report.stopped is None and report.done == ["A", "C"] and report.failed == ["B"]
+    assert "503" in report.error and "high demand" in report.error  # Google's text (D-035)
+    assert 60 in fake_clock.slept  # waited for the circuit, so C was not blocked
+    assert [r["id"] for r in rows(tmp_path / ANSWERS)] == ["A", "C"]
+    assert [r["id"] for r in rows(tmp_path / "baseline_failures.jsonl")] == ["B"]
+    assert llm.usage.requests_today(llm.model_for("generator")) == 3
+
+
+def test_any_error_other_than_503_ends_the_run(answer_llm, fake_clock, tmp_path) -> None:
+    llm, backend = answer_llm(FakeAnswerBackend(fail_calls={2}, clock=fake_clock, fail_code=429))
     report = gen(llm, qs("A", "B", "C"), tmp_path, max_requests=5)
     assert len(backend.calls) == 2 and report.sent == 2
-    assert report.stopped == "failure" and report.done == ["A"]
-    assert "503" in report.error and "high demand" in report.error  # Google's text (D-035)
-    assert [r["id"] for r in rows(tmp_path / ANSWERS)] == ["A"]
-    assert llm.usage.requests_today(llm.model_for("generator")) == 2
+    assert report.stopped == "failure" and report.done == ["A"] and report.failed == ["B"]
+    assert "429" in report.error
+
+
+def test_two_503s_in_a_row_end_the_run(answer_llm, fake_clock, tmp_path) -> None:
+    assert get_settings().baseline_max_consecutive_failures == 2
+    llm, backend = answer_llm(FakeAnswerBackend(fail_calls={2, 3}, clock=fake_clock))
+    report = gen(llm, qs("A", "B", "C", "D"), tmp_path, max_requests=10)
+    assert len(backend.calls) == 3 and report.stopped == "failures_in_a_row"
+    assert report.done == ["A"] and report.failed == ["B", "C"]
+
+
+def test_five_503s_in_one_run_end_the_run(answer_llm, fake_clock, tmp_path) -> None:
+    assert get_settings().baseline_max_failures_per_run == 5
+    llm, backend = answer_llm(FakeAnswerBackend(fail_calls={1, 3, 5, 7, 9}, clock=fake_clock))
+    report = gen(llm, qs(*"ABCDEFGHIJ"), tmp_path, max_requests=20)
+    assert len(backend.calls) == 9 and report.stopped == "failures_per_run"
+    assert report.failed == ["A", "C", "E", "G", "I"] and report.done == ["B", "D", "F", "H"]
 
 
 def test_failed_attempts_count_toward_the_cap(answer_llm, fake_clock, tmp_path) -> None:
     llm, backend = answer_llm(FakeAnswerBackend(fail_calls={1}, clock=fake_clock))
     report = gen(llm, qs("A", "B"), tmp_path, max_requests=1)
-    assert report.sent == 1 and report.stopped == "failure" and len(backend.calls) == 1
+    assert report.sent == 1 and report.stopped == "cap" and len(backend.calls) == 1
+    assert report.failed == ["A"]
 
 
 def test_failures_are_totalled_across_reruns(answer_llm, fake_clock, tmp_path) -> None:
@@ -169,9 +201,9 @@ def test_failures_are_totalled_across_reruns(answer_llm, fake_clock, tmp_path) -
     assert FailureLedger(tmp_path).total_today() == 2
 
 
-@pytest.mark.parametrize(("failures", "runs"), [(10, True), (11, False)])
-def test_runner_stops_for_the_day_above_10_failures(answer_llm, tmp_path, failures, runs):
-    assert get_settings().baseline_max_failures_per_day == 10
+@pytest.mark.parametrize(("failures", "runs"), [(25, True), (26, False)])
+def test_runner_stops_for_the_day_above_25_failures(answer_llm, tmp_path, failures, runs):
+    assert get_settings().baseline_max_failures_per_day == 25  # D-043 (was 10)
     ledger = FailureLedger(tmp_path)
     for i in range(failures):
         ledger.record("generate", f"X{i}", "HTTP 503 UNAVAILABLE: high demand")
@@ -202,8 +234,8 @@ def test_rerun_sends_only_the_missing_questions(answer_llm, fake_clock, tmp_path
     gen(llm, qs("A", "B", "C"), tmp_path, max_requests=5)
     llm, backend = answer_llm()  # a new process: fresh breaker, same cache
     report = gen(llm, qs("A", "B", "C"), tmp_path, max_requests=5)
-    assert report.already_done == ["A"] and report.done == ["B", "C"]
-    assert report.sent == 2 and len(backend.calls) == 2
+    assert report.already_done == ["A", "C"] and report.done == ["B"]  # B was skipped (503)
+    assert report.sent == 1 and len(backend.calls) == 1
     assert sorted(r["id"] for r in rows(tmp_path / ANSWERS)) == ["A", "B", "C"]
 
 

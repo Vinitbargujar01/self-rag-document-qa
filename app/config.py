@@ -111,7 +111,10 @@ class Settings(BaseModel):
 
     # --- Phase 2 baseline (D-037, D-039; owner-approved 2026-11-26) ---
     baseline_top_k: int = 5  # vector-only, no rerank; equals rerank_keep for a fair Phase 3
-    baseline_max_failures_per_day: int = 10  # per Pacific day; above this a run won't start
+    baseline_max_failures_per_day: int = 25  # per Pacific day; above this a run won't start
+    # D-043 (owner-approved): a 503 skips its question; these end the run
+    baseline_max_consecutive_failures: int = 2
+    baseline_max_failures_per_run: int = 5
 
     # --- Self-RAG caps (rule 13; decision D-002) ---
     grading_mode: Literal["batched", "per_chunk"] = "batched"  # decision D-001

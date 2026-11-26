@@ -42,8 +42,9 @@ Spends Gemini requests: state the maximum and ask first.
 - Use the models in `app/config.py` (`gemini-3.5-flash-lite`); never the 20-requests-per-day models.
 - Stop at 450 of 500 requests per day; the count resets at midnight Pacific.
 - Before any command that sends requests, state its maximum number of requests.
-- Stop at the first failure and report Google's status code and message. Never retry into an
-  outage (503 "high demand"); background: docs/decisions.md D-026, D-034 to D-036.
+- Stop at the first failure (baseline runs: the D-043 stop rules) and report Google's status
+  code and message. Never retry into an outage (503 "high demand"); background:
+  docs/decisions.md D-026, D-034 to D-036.
 - Offline commands run with `env -u GOOGLE_API_KEY -u GEMINI_API_KEY`; live commands get the key
   only through `uv run --env-file .env`. Run Claude Code from the macOS Terminal app, not VS Code.
 

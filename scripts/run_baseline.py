@@ -7,8 +7,9 @@ local BGE, the Gemini client); all decisions live in eval/baseline_run.py, which
   HF_HUB_OFFLINE=1 uv run python scripts/run_baseline.py --stage retrieval
   # 0 requests: how many are already answered, cached, and to send
   HF_HUB_OFFLINE=1 uv run python scripts/run_baseline.py --stage generate --dry-run
-  # live: at most N requests; retries must be 0
-  HF_HUB_OFFLINE=1 SELFRAG_MAX_LLM_RETRIES=0 uv run --env-file .env \\
+  # live: at most N requests; retries must be 0; after a 503 it waits 60 s (D-043)
+  HF_HUB_OFFLINE=1 SELFRAG_MAX_LLM_RETRIES=0 SELFRAG_CIRCUIT_COOLDOWN_SECONDS=60 \\
+      uv run --env-file .env \\
       python scripts/run_baseline.py --stage generate --only A01,U01 --max-requests 2
 """
 
@@ -40,7 +41,7 @@ from eval.baseline_run import (  # noqa: E402
 )
 from eval.schema import load_facts, load_golden  # noqa: E402
 
-FAILED = {"failure", "failure_limit", "summary_changed"}
+FAILED = {"failure", "failures_in_a_row", "failures_per_run", "failure_limit", "summary_changed"}
 
 
 def main() -> int:
@@ -110,8 +111,11 @@ def main() -> int:
                 else:
                     report = run_judge(questions, **common)
                 print(format_plan(report) if args.dry_run else report)
+                if report.failed:
+                    print(f"FAILED (skipped, recorded): {', '.join(report.failed)}")
                 if report.stopped in FAILED:
                     print(f"STOPPED: {report.stopped}: {report.error}")
+                if report.stopped in FAILED or report.failed:
                     code = 1
     finally:
         end_summary = summary_snapshot(con, owner, cid)

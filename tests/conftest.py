@@ -145,12 +145,16 @@ class FakeAnswerBackend:
     """Deterministic stand-in for Gemini in Phase 2 tests; never touches the network.
 
     respond(schema, messages) -> model instance (default: FAKE_OUTPUTS by schema name).
-    fail_calls: 1-based call numbers that raise a 503. step_seconds: simulated latency.
+    fail_calls: 1-based call numbers that raise fail_code (default 503). step_seconds:
+    simulated latency.
     """
 
-    def __init__(self, respond=None, fail_calls=(), clock=None, step_seconds: float = 0.0):
+    def __init__(
+        self, respond=None, fail_calls=(), clock=None, step_seconds: float = 0.0, fail_code=503
+    ):
         self.respond = respond
         self.fail_calls = set(fail_calls)
+        self.fail_code = fail_code
         self.clock = clock
         self.step_seconds = step_seconds
         self.calls: list[tuple[str, list[tuple[str, str]]]] = []
@@ -160,6 +164,8 @@ class FakeAnswerBackend:
         if self.clock is not None and self.step_seconds:
             self.clock.sleep(self.step_seconds)
         if len(self.calls) in self.fail_calls:
+            if self.fail_code == 429:
+                raise ProviderError(429, "RESOURCE_EXHAUSTED", "You exceeded your current quota.")
             raise ProviderError()
         if self.respond is not None:
             return self.respond(schema, messages), 100, 20
