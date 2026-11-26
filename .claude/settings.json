@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "defaultMode": "default",
+    "deny": ["Read(./.env)", "Bash(git push *)"],
+    "ask": ["Bash(git add *)", "Bash(git commit *)", "Bash(git merge *)"]
+  }
+}

@@ -1,10 +1,11 @@
 """Build the synthetic benchmark corpus (all facts are invented; see eval/corpus/facts.json).
 
-Four documents of different kinds:
+Five documents of different kinds:
   velmora_annual_report_2025.pdf  - 6-page PDF report with a table of contents (headings)
   halcyon7_user_manual.docx       - 5-page Word manual, pages separated by explicit page breaks
-  lake_orvane_field_notes.md      - Markdown notes with headings (single page, see D-005)
-  px114_maintenance_log.txt       - plain-text log (single page, see D-005)
+  lake_orvane_field_notes.md      - Markdown notes with headings (cited by section/lines, D-019)
+  px114_maintenance_log.txt       - plain-text log (cited by section/lines, D-019)
+  northbridge_transit_handbook.pdf - 40-page PDF with a table and an image-only page
 
 The corpus contains two deliberate conflicts (warranty length, PX-114 capacity) so the
 "sources conflict -> say so and cite both" behavior can be tested.
@@ -15,10 +16,12 @@ Usage:  uv run python scripts/build_corpus.py [--out eval/corpus]
 from __future__ import annotations
 
 import argparse
+import hashlib
 from pathlib import Path
 
 import docx
 import pymupdf
+from build_handbook import build_handbook
 
 REPORT_TITLE = "Velmora Dynamics Annual Report 2025"
 REPORT_PAGES: list[tuple[str, list[str]]] = [
@@ -52,8 +55,8 @@ REPORT_PAGES: list[tuple[str, list[str]]] = [
     (
         "Operations",
         [
-            "Velmora operates two plants. Plant PX-114 in Port Senna has a rated capacity of "
-            "220,000 units per year and produces every Halcyon-7 purifier.",
+            "Velmora operates two plants. As of 30 June 2025, Plant PX-114 in Port Senna had a "
+            "rated capacity of 220,000 units per year. It produces every Halcyon-7 purifier.",
             "Plant PX-209 in Dunmore Flats opened in March 2025 with a rated capacity of "
             "90,000 units per year. It currently assembles the Halcyon-Mini.",
             "Total headcount was 312 employees on 31 December 2025, up from 268 a year earlier.",
@@ -236,9 +239,21 @@ def main() -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     build_pdf(args.out / "velmora_annual_report_2025.pdf")
     build_docx(args.out / "halcyon7_user_manual.docx")
+    build_handbook(args.out / "northbridge_transit_handbook.pdf")
     (args.out / "lake_orvane_field_notes.md").write_text(FIELD_NOTES_MD, encoding="utf-8")
     (args.out / "px114_maintenance_log.txt").write_text(MAINTENANCE_LOG_TXT, encoding="utf-8")
-    print(f"corpus written to {args.out}")
+    write_manifest(args.out)
+    print(f"corpus written to {args.out} (PDF/DOCX bytes differ on every build; re-ingest)")
+
+
+def write_manifest(folder: Path) -> None:
+    """Record sha256 of every corpus document; tests fail if a file changes afterwards."""
+    lines = [
+        f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}"
+        for p in sorted(folder.iterdir())
+        if p.suffix in {".pdf", ".docx", ".md", ".txt"}
+    ]
+    (folder / "MANIFEST.sha256").write_text("\n".join(lines) + "\n")
 
 
 if __name__ == "__main__":

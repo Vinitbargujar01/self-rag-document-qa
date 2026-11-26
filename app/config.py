@@ -62,10 +62,15 @@ class Settings(BaseModel):
     )
     daily_budget_fraction: float = 0.9  # stop at 90% of requests/day (450 of 500)
     max_llm_concurrency: int = 2
-    max_llm_retries: int = 5
-    backoff_base_seconds: float = 2.0
+    max_llm_retries: int = 3  # retries per call (4 attempts); every attempt counts as a request
+    backoff_base_seconds: float = 4.0
+    # Circuit breaker: after a call exhausts its retries, refuse calls to that model for this
+    # long without sending anything, so an outage can't drain the daily quota (D-026).
+    circuit_cooldown_seconds: float = 300.0
     backoff_max_seconds: float = 60.0
     llm_timeout_seconds: float = 60.0
+    # One row per request sent (and per breaker/budget block) in llm_attempts (D-036).
+    llm_attempt_log_enabled: bool = True
 
     # --- embeddings (local) ---
     embedding_model: str = "BAAI/bge-small-en-v1.5"
@@ -83,9 +88,15 @@ class Settings(BaseModel):
     max_decompression_ratio: float = 100.0
     max_docs_per_collection: int = 50
     parse_timeout_seconds: float = 120.0
+    max_job_attempts: int = 3  # automatic retries per document job
 
     # --- summaries ---
     max_summary_map_calls: int = 12
+    # A failed summary leaves the document ready (searchable) with summary "pending" and is
+    # retried automatically (D-034): first after this delay, doubling per attempt, at most 24 h.
+    summary_retry_delay_seconds: float = 3600.0
+    max_summary_attempts: int = 5  # then "failed": no more automatic retries
+    summary_budget_reserve: int = 50  # automatic retries never use the last 50 daily requests
 
     # --- retrieval ---
     hybrid_candidates: int = 25  # rerank pool (spec: 20 to 30)

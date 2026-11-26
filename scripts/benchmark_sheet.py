@@ -12,6 +12,14 @@ from app.config import get_settings  # noqa: E402
 from eval.schema import load_facts, load_golden  # noqa: E402
 
 
+def loc(fact) -> str:
+    if fact.page is not None:
+        return f"p.{fact.page}"
+    if fact.lines is not None:
+        return f"lines {fact.lines[0]}-{fact.lines[1]}"
+    return f"§ {fact.section}"
+
+
 def main() -> None:
     s = get_settings()
     facts = {f.id: f for f in load_facts(s.corpus_dir / "facts.json")}
@@ -40,7 +48,7 @@ def main() -> None:
             if q.history:
                 turns = " / ".join(f"_{t.role}: {t.content}_" for t in q.history)
                 question = f"{turns} → {question}"
-            sources = "; ".join(f"{facts[f].file} p.{facts[f].page}" for f in q.fact_ids) or "-"
+            sources = "; ".join(f"{facts[f].file} {loc(facts[f])}" for f in q.fact_ids) or "-"
             refuse = " (refuse)" if q.should_refuse else ""
             out.append(
                 f"| {q.id} | {question} | {q.expected_answer}{refuse} | {sources} | "

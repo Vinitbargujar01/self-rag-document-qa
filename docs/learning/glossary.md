@@ -26,3 +26,20 @@ One line per concept, added in the phase where it first appears.
 - **Newer information (`newer_info`):** two sources give dated values for the same thing; answer with the newest, mention the older as superseded, cite both. Without dates it is a **conflict**: state both, pick neither.
 - **Rubric:** a points checklist for grading an answer that can't be matched word for word (e.g. a multi-document synthesis).
 - **Response cache:** stored LLM outputs keyed by everything that affects them (model, prompt, temperature, schema), so an identical rerun costs no request.
+
+## Phase 1
+- **Magic bytes:** the first bytes of a file that identify its real format (`%PDF-` for PDF, `PK` for zip/DOCX), checked instead of trusting the file name.
+- **Zip bomb:** a tiny archive that expands to a huge size; caught by comparing declared uncompressed size to file size.
+- **Chunk prefix:** the document title and section path prepended to a chunk before embedding, so the vector "knows" where the text came from.
+- **Chunk overlap:** the end of one chunk repeated at the start of the next, so a fact split across a boundary is still retrievable.
+- **Stable chunk id:** an id computed from the content (a hash), so re-processing the same document produces the same ids instead of duplicates.
+- **Idempotent:** doing a step twice has the same result as doing it once (upsert, or delete-then-insert).
+- **Checkpoint / resume:** saving the last finished step of a job so a retry continues from there instead of starting over.
+- **FTS5 / BM25:** SQLite's full-text search engine and the keyword relevance score it uses.
+- **Map-reduce summary:** summarize parts separately (map), then combine the partial summaries (reduce).
+- **Sliding-window rate limiter:** counts requests and tokens sent in the last 60 seconds and waits when the next one would exceed the limit.
+- **Exponential backoff:** after an error, wait 4 s, then 8 s, then 16 s ... before retrying, so an overloaded service gets room to recover.
+- **Circuit breaker:** after repeated failures, stop calling the service for a while and fail immediately, instead of wasting requests on an outage.
+- **HTTP 429 vs 503:** 429 means "you're over your limit"; 503 means "the service is overloaded right now". Both are retried with backoff.
+- **Attempt log:** one database row per request actually sent (or blocked before sending), with its time, size, outcome and error, so failures can be analysed afterwards instead of guessed.
+- **Selection effect:** a pattern that appears because of which cases get observed, not because of the cases themselves; here, successes are cached and never re-sent, so retries only ever send the calls that failed before.
