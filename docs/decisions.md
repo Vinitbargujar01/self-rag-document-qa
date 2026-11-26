@@ -43,6 +43,22 @@ amendments live here.
 | D-024 | **Rubrics.** Golden questions may carry a `rubric`. C06: 2 pts Corvel batch ↔ supplier risk; 2 pts outage/G-2 ↔ CEO letter setback; 1 pt cites both documents with valid locators; 1 pt nothing beyond the documents; penalty (fail) for an invented causal link. Pass ≥ 4/6 with no penalty. | Multi-fact synthesis can't be scored by exact match. |
 | D-025 | **Request budget per phase** (flash-lite, 450/day): P0 0; P1 ≤40; P2 ≤220; P3 0; P4 ~400 + ~75 Gemma over ≥2 days; P5 ~80; P6 ~60; P7 ~2,000 generation + ~1,150 judge over 7–8 days (days 1–2 Self-RAG full, 3–4 vector-only, 5–6 ablations, 7–8 RAGAS); P8 ~50; P9 ~10. | Spread work under the daily limit; the cache makes reruns free. |
 
+## Phase 1 (2026-11-25)
+
+| ID | Decision | Why |
+|----|----------|-----|
+| D-026 | **Fewer retries plus a circuit breaker.** `max_llm_retries` 5 → 3, backoff base 4 s. After a call exhausts its retries, calls to that model are refused for `circuit_cooldown_seconds` (300 s) without sending anything (`ProviderUnavailableError`). Every attempt counts as a request. | The first live run hit Gemini 503 "high demand" and spent most of its requests on failed retries. *Corrected 2026-11-26:* per-run counts (previously "23 of 26", then "4") are UNVERIFIED; the records hold only daily totals (35 requests on 2026-11-25 PT, `usage`). |
+| D-027 | **`gemini-3.5-flash-lite` ignores `temperature`** (the SDK warns "uses fixed sampling defaults"). Outputs aren't guaranteed deterministic; reproducibility comes from the response cache (D-004). The temperature setting stays at 0 for models that honor it. | Observed in the first live run. |
+| D-028 | **Storage layout.** One SQLite file `storage/app.sqlite` (records, FTS5, summaries, jobs; later chats) with owner_id and collection_id on every row. One Chroma collection per app collection under `storage/chroma`. LLM usage and the cache in `storage/llm.sqlite`. Files as `storage/files/<owner>/<collection>/<uuid>`. Chroma telemetry is off, and Chroma's own embedding function is disabled (it would download a model). | "Storage per collection" met by scoping; simpler backups and deletes. |
+| D-029 | **Chunks never cross a page (PDF) or a section**, so each chunk has exactly one locator. TXT/MD chunks keep exact line ranges. Overlap is token-based (12% of the target, about 48 tokens) within a page/section. | Exact citations (D-019); a quote's locator is known from its chunk. |
+| D-030 | **Summary locators are generic.** Summary sentences store `locators` (page / section / lines) instead of only pages; code drops any tag the model wasn't shown. | Generalizes "keeps the pages" to D-019. |
+| D-031 | **Job steps:** pending → chunked → embedded → indexed → summarized. Each step is idempotent and saved; a failure leaves the document `failed` with its error, and a retry resumes from the last saved step. At most `max_job_attempts` (3) automatic attempts. `recover()` requeues jobs left `running` by a crash. | Rule 10, safe retry after a crash. |
+| D-032 | **Upload validation:** PDF must open and must not be encrypted; DOCX zip must contain `[Content_Types].xml` and `word/document.xml`, with a declared-uncompressed-size ratio ≤ 100× and ≤ 500 MB; TXT/MD must be UTF-8 without NUL bytes; known executable/image headers are rejected. The extension only chooses MD vs TXT; a mismatch is noted in the report. | Content, not extension. |
+| D-033 | **Parsing runs in a spawned subprocess** that is killed after `parse_timeout_seconds`. | A hostile or broken file can't hang the worker. |
+| D-034 | **Owner decision 2026-11-25: a failed summary doesn't fail the document.** After indexing, the document is `ready` (searchable) with `summary_status` = pending / done / failed / skipped. Automatic retry (`run_due_summaries`, run by every `process_pending`): first after 1 h, doubling per attempt, at most 24 h; after 5 failed attempts the status is `failed` (manual `retry_summary` only). Retries run only if the daily budget can cover the estimated calls and still keep a reserve of 50 requests; otherwise they wait for the next Pacific midnight. "Not now" outcomes (budget, open circuit) send nothing, don't count as attempts, and stop the retry loop. Existing databases are migrated on open: indexed-but-failed documents become ready + pending, retried no sooner than 1 h after the failure. | Chunks, vectors and keyword rows are already usable; the summary is only needed for overview questions. |
+| D-035 | **Keep Google's error text.** When a call gives up, `RateLimitedError` carries the provider's status and message (`HTTP 503 UNAVAILABLE: <message>`; also in `.provider_error`), found by walking the exception's cause chain (LangChain wraps the SDK error). It goes into the stored `summary_error` and the backoff log line, truncated to 300 characters. | With retries at 0, the stored error only said "rate limited or overloaded", so 429 (our quota) couldn't be told apart from 503 (Google overloaded). |
+| D-036 | **Per-attempt LLM log** (2026-11-26, owner-approved). Table `llm_attempts` in `storage/llm.sqlite`: one row per request sent (`ok` or `failed`; attempt number and `call_id` grouping a call's retries; UTC and PT time; model; label such as `summary map`, `summary reduce`, `control`; output mode; input characters; provider tokens; HTTP status; Google's error text ≤ 300 chars; duration in ms), plus one `sent=0` row with `blocked` = `circuit` or `budget` for a call refused before sending. Cache hits write no row. Observational only: `usage` stays the request counter and the budget's source of truth; check order, retries and the breaker are unchanged; writes are best-effort and can't change a call. Switch: `llm_attempt_log_enabled` (default on). No backfill. Shown by `scripts/usage.py --attempts`. Tests: `tests/unit/test_llm_attempts.py`. | The 2026-11-26 offline analysis couldn't separate random overload from request-specific failure: only daily totals, the last error per document and cached successes were stored. |
+
 ## Design rule tracker
 
 | Rule | Test (planned location) | Phase |
@@ -56,7 +72,7 @@ amendments live here.
 | 7 schema descriptions match prompts | tests/unit/test_prompts.py | 4.2 |
 | 8 generation prompt rules + template test | tests/unit/test_prompts.py | 4.3 |
 | 9 per-pass/global state; rewriter input | tests/unit/graph/test_rewrite.py | 4.7 |
-| 10 persistent, idempotent ingestion | tests/integration/test_ingest.py | 1 |
+| 10 persistent, idempotent ingestion | tests/integration/test_ingest.py ✅ | 1 |
 | 11 citations (as amended, D-007) | tests/unit/graph/test_answer_format.py | 4.3 |
 | 12 parallel grading (D-001) | tests/unit/graph/test_grading.py | 4.2 |
 | 13 caps | tests/unit/graph/test_routing.py; tests/unit/test_config.py ✅ | 0 / 4.7 |
@@ -66,6 +82,6 @@ amendments live here.
 | 17 citations verified in code | tests/unit/test_textnorm.py ✅ (matcher); test_issup.py | 0 / 4.4 |
 | 18 own overview/comparison paths | tests/unit/graph/test_paths.py | 4.8 |
 | 19 injection is data | tests/security/test_injection.py | 4.4 / 8 |
-| 20 owner isolation | tests/security/test_isolation.py | 1 |
-| 21 delete leaves nothing | tests/security/test_delete.py | 1 |
+| 20 owner isolation | tests/security/test_isolation.py ✅ (mutation-checked) | 1 |
+| 21 delete leaves nothing | tests/security/test_delete.py ✅ | 1 |
 | 22 grader accuracy | tests/graders/*.jsonl + live run | 4.2 to 4.6 |

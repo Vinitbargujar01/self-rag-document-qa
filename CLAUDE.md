@@ -14,6 +14,9 @@ Prompts: one prompts module. Code: `app/`, tests: `tests/`, benchmark: `eval/`.
 - Lint: `uv run ruff check . && uv run ruff format --check .`
 - Spec integrity: `uv run python scripts/check_spec.py`
 - Rebuild corpus: `uv run python scripts/build_corpus.py`
+- One-time model download (BGE-small, ~130 MB): `uv run python scripts/fetch_models.py`
+- Ingest a folder (Gemini summaries): `uv run --env-file .env python scripts/ingest_demo.py eval/corpus`
+- Gemini requests today vs budget: `uv run python scripts/usage.py`
 
 ## Rules
 - Never read, print or commit `.env`. The key comes only from the environment.

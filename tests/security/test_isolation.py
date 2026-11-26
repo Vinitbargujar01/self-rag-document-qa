@@ -1,0 +1,60 @@
+"""Rule 20: one owner can never retrieve, list, read or delete another owner's data."""
+
+import pytest
+
+from app.ingestion.service import NotFoundError
+from tests.conftest import corpus_bytes
+
+pytestmark = pytest.mark.security
+
+
+@pytest.fixture
+def two_owners(service):
+    a_col = service.create_collection("alice", "docs")
+    doc = service.upload("alice", a_col, "r.pdf", corpus_bytes("velmora_annual_report_2025.pdf"))
+    service.process_pending()
+    b_col = service.create_collection("bob", "docs")
+    service.upload("bob", b_col, "n.md", corpus_bytes("lake_orvane_field_notes.md"))
+    service.process_pending()
+    return service, a_col, b_col, doc.document_id
+
+
+def test_owner_sees_own_results(two_owners) -> None:
+    service, a_col, _, _ = two_owners
+    assert service.keyword_search("alice", a_col, "Velmora revenue")
+    assert service.vector_search("alice", a_col, "Velmora revenue")
+
+
+def test_other_owner_cannot_use_the_collection(two_owners) -> None:
+    service, a_col, _, doc_id = two_owners
+    for call in (
+        lambda: service.vector_search("bob", a_col, "Velmora revenue"),
+        lambda: service.keyword_search("bob", a_col, "Velmora revenue"),
+        lambda: service.list_documents("bob", a_col),
+        lambda: service.parse_report("bob", doc_id),
+        lambda: service.summary("bob", doc_id),
+        lambda: service.delete_document("bob", doc_id),
+        lambda: service.upload("bob", a_col, "x.txt", b"hello there"),
+    ):
+        with pytest.raises(NotFoundError):
+            call()
+    assert service.parse_report("alice", doc_id)["status"] == "ready"  # untouched
+
+
+def test_stores_filter_by_owner_even_with_a_known_collection_id(two_owners) -> None:
+    service, a_col, _, doc_id = two_owners
+    vector = service.embedder.embed_query("Velmora revenue")
+    assert service.vectors.query("alice", a_col, vector, 10)
+    assert service.vectors.query("bob", a_col, vector, 10) == []
+    assert service.db.keyword_search("bob", a_col, "Velmora revenue") == []
+    assert service.vectors.count("bob", a_col) == 0
+
+
+def test_own_collection_never_returns_other_owner_chunks(two_owners) -> None:
+    service, a_col, b_col, _ = two_owners
+    alice_chunks = {
+        r["id"] for r in service.db.query("SELECT id FROM chunks WHERE owner_id = 'alice'")
+    }
+    hits = service.vector_search("bob", b_col, "Velmora revenue Halcyon", k=50)
+    hits += service.keyword_search("bob", b_col, "Velmora revenue Halcyon", k=50)
+    assert hits and not ({h[0] for h in hits} & alice_chunks)
