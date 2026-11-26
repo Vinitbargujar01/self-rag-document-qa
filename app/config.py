@@ -60,6 +60,9 @@ class Settings(BaseModel):
             "gemma-4-31b-it": (30, 16_000, 14_400),
         }
     )
+    # The limiter allows max(1, rpm - margin) requests/minute, to stay below Google's limit
+    # instead of exactly on it (D-041: a 429 at the 16th request in 60.003 s, limit 15).
+    rate_limit_margin: int = 3
     daily_budget_fraction: float = 0.9  # stop at 90% of requests/day (450 of 500)
     max_llm_concurrency: int = 2
     max_llm_retries: int = 3  # retries per call (4 attempts); every attempt counts as a request
@@ -143,6 +146,12 @@ class Settings(BaseModel):
                 raise ValueError(f"{field}={model} is blocked (20 requests/day free quota)")
             if model not in self.model_limits:
                 raise ValueError(f"{field}={model} has no entry in model_limits")
+        smallest_rpm = min(rpm for rpm, _, _ in self.model_limits.values())
+        if not 0 <= self.rate_limit_margin < smallest_rpm:
+            raise ValueError(
+                f"rate_limit_margin={self.rate_limit_margin} must be 0 or more and below "
+                f"the smallest rpm in model_limits ({smallest_rpm})"
+            )
         if not self.chunk_target_tokens <= self.chunk_max_tokens < self.embedding_max_tokens:
             raise ValueError("need chunk_target_tokens <= chunk_max_tokens < embedding_max_tokens")
         return self
