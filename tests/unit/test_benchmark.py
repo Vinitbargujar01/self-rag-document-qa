@@ -127,6 +127,12 @@ def test_every_document_is_used_by_some_question() -> None:
     assert used == set(PARSED)
 
 
+def test_collection_level_questions_cover_every_document() -> None:
+    """A question about the whole collection must cite every document in it."""
+    for q in (q for q in GOLDEN if "collection_level" in q.tags):
+        assert {FACTS_BY_ID[f].file for f in q.fact_ids} == set(PARSED), q.id
+
+
 def test_corpus_files_match_the_manifest() -> None:
     """Catches a corpus file changed outside the builder (e.g. re-saved by a PDF viewer)."""
     import hashlib
