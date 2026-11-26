@@ -4,18 +4,18 @@ Read [SPEC.md](SPEC.md) and this file at the start of every session. Decisions: 
 Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
 
 ## RESUME HERE
-- Branch `phase-1-ingestion`; `main` = `8b92a78` (Phase 0) (`git branch --show-current`, `git rev-parse --short main`).
-- State: Phase 1 is built and all 5 documents are ready (searchable). The handbook and report summaries are still pending. Nothing is committed yet (`sqlite documents`, `git status --porcelain`).
-- Done 2026-11-26:
-  - Diagnostic G1 at 14:02 local (00:32 PT), 4 of 4 requests (`eval/results/diagnose_summary.json`): 1 control json_schema OK · 2 report map json_schema **503** · 3 report map function_calling OK (5 sentences, not stored: cache off) · 4 handbook reduce function_calling **503**. Every failure: `HTTP 503 UNAVAILABLE … high demand`.
-  - Offline analysis of the records: the evidence favours **random overload**. The MD and TXT calls also had failed attempts (`summaries.llm_calls`), and successes are cached and never re-sent, so failures can only show up on the pending calls (selection effect). The output mode and the specific requests as causes are not proven (one sample each).
-  - Attempt log D-036: `llm_attempts` table, `scripts/usage.py --attempts`, 15 tests in `tests/unit/test_llm_attempts.py`; 368 passed, 2 live deselected; ruff clean, 65 files formatted; spec hash OK. The real `llm_attempts` table is empty (no request since).
-  - Docs corrected: `learning/phase-1.md` and D-026 now give only recorded numbers (35 on 2026-11-25, 4 on 2026-11-26, 39 in total) and mark the rest UNVERIFIED.
-- Requests: 4 today (2026-11-26 PT), 39 in total (`usage.py --all`).
-- Owner decision 2026-11-26: a pending summary is acceptable until stage 4.8 (overview path).
-- Next action, **only when the owner says so** (planned for about 16:15 local): retry both summaries in normal mode with retries 0 and the attempt log on (about 2 requests):
-  `HF_HUB_OFFLINE=1 SELFRAG_MAX_LLM_RETRIES=0 uv run --env-file .env python scripts/retry_summaries.py`
-  then `uv run python scripts/usage.py --attempts`. If both succeed, continue with G2 (live smoke test, 2 requests); if not, leave them pending on the automatic schedule.
+- Branch `phase-1-ingestion`; `main` = `8b92a78` (Phase 0). Checkpoints `e97747d` (Phase 1 WIP) and `42a80b7` (permissions, CLAUDE.md); not merged (`git log`).
+- State: all 5 documents ready (searchable). Summaries: 4 done, **report pending** (`sqlite documents`).
+- 2026-11-26, live (all retries 0; evidence: `usage.py --attempts`, `eval/results/diagnose_summary.json`):
+  - 14:02 local, diagnostic, 4 requests: control OK; report map json_schema 503; report map function_calling OK (not stored); handbook reduce function_calling 503.
+  - 16:29 local (02:59 PT), `retry_summaries.py`, 2 requests: **handbook reduce json_schema OK** (1,845 chars, 530/384 tokens, 4,794 ms; summary done, 8 sentences); **report map json_schema 503** (3,342 chars, 2,102 ms).
+  - 16:34 local (03:04 PT), live smoke test, 2 requests: **2 passed** (`pytest -m live tests/live -x`).
+- Report error (sqlite `summary_error`): `RateLimitedError: gemini-3.5-flash-lite: HTTP 503 UNAVAILABLE: This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later. (gave up after 1 attempts; pausing calls for 300 s)`
+- Evidence: the two calls show opposite mode patterns (handbook: function_calling 503, json_schema OK; report: json_schema 503 twice, function_calling OK once), 3 samples each. That fits random overload but proves nothing about mode or request; UNVERIFIED.
+- Requests: 35 on 2026-11-25, 8 on 2026-11-26, **43 in Phase 1** vs the estimate of 40 (`usage.py --all`). Failed attempts recorded: 3 of the 8 on 2026-11-26; 2026-11-25 has no per-attempt record (35 requests, 6 recorded successes in `llm_cache`).
+- Owner decisions 2026-11-26: no more live retries today; the report summary stays pending (acceptable until stage 4.8) and **must not be retried by any run until the owner says so**.
+- **Data change (ignored `/storage`, not in git), 2026-11-26:** `documents.summary_next_at` for `velmora_annual_report_2025.pdf` moved by a local sqlite UPDATE from 1795694361.2 (2026-11-26 17:29:21 local) to 1795766460 (2026-11-27 13:31 local = 00:01 PT). Before that time no run retries it automatically. **After it, an `ingest_demo.py` run would retry it**, and `retry_summaries.py` ignores the schedule at any time, so don't run either until the owner says so.
+- Next: owner approves the Phase 1 report and the staged list → commit → merge (section G).
 
 ## Phase 0 – Setup — done, on main (2026-11-25)
 - Built the scaffold, config, spec with its hash check, decisions D-001 to D-025, the corpus and the golden set. Checkpoints: 3 of 3 correct (reported by user).
@@ -57,16 +57,16 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
   - D-031 job steps and resume · D-032 upload validation rules · D-033 parse subprocess with timeout
   - D-034 failed summary → document ready, summary pending, automatic retry in budget · D-035 keep Google's error text
 
-### D. Open problems and hypotheses
-1. The handbook and report summaries are pending, scheduled for the next Pacific midnight (13:31 local) (sqlite `documents`).
-2. The same two calls keep failing while other calls succeed: the handbook reduce step and the report's single map call (earlier session; UNVERIFIED in this audit; the 6 cache rows fit 3 finished summaries + 3 cached handbook map batches, but that split is inferred). Hypothesis: something about these requests (perhaps the structured-output mode), not general overload. UNVERIFIED.
-   - 2026-11-26 diagnostic: weak evidence either way. The mode switch fixed the report call but not the handbook call; every failure is a 503 "high demand", while the tiny control and one summary call succeeded minutes apart. Not proven to be the output mode.
-3. The live smoke test hasn't run (`pytest -m live` was never executed).
-4. Failures now store Google's status code and message (D-035, offline tests). The two stored errors predate that fix and lack it (sqlite `summary_error`).
+### D. Open problems and hypotheses (updated 2026-11-26)
+1. The report summary is pending after a 503; the handbook summary is done (2026-11-26 02:59 PT, json_schema) (sqlite `documents`). Its next automatic retry is deferred to 2026-11-27 13:31 local (see RESUME HERE).
+2. Why the two calls failed: the evidence fits random overload. Per call, the output modes show opposite patterns (handbook: function_calling 503, json_schema OK; report: json_schema 503 twice, function_calling OK once), with 3 samples each, and every recorded failure is `HTTP 503 UNAVAILABLE` "high demand" (`usage.py --attempts`, `diagnose_summary.py` results). A mode or request effect is not ruled out: UNVERIFIED.
+3. ~~Live smoke test~~ passed 2026-11-26 03:04 PT, 2 of 2 (`pytest -m live tests/live -x`).
+4. Requests: 43 recorded in Phase 1 (35 on 2026-11-25, 8 on 2026-11-26) vs the estimate of 40. 2026-11-25 has no per-attempt record; from 2026-11-26 on, every attempt is in `llm_attempts` (D-036).
 
 ### E. Owner decisions (reported by user)
 - A document whose summary fails stays ready and searchable, with the summary pending (implemented as D-034).
-- No more retries on 2026-11-25. Tomorrow: a diagnostic of 2–4 requests in a different output mode. The smoke test runs only after both summaries succeed.
+- 2026-11-25: no more retries that day; a 2–4 request diagnostic the next day.
+- 2026-11-26: a pending summary is acceptable until stage 4.8. The smoke test rule ("only after both summaries succeed") was relaxed once the handbook succeeded. No more live retries on 2026-11-26; the report summary is retried only when the owner says so.
 
 ### F. Benchmark
 - Checked against copies of the real files by the user's Claude chat assistant, not by the user: 71 questions, 84 facts, no errors found; the user relayed the result.
@@ -74,14 +74,14 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
 - Never open corpus files in an editor: the VS Code text editor rewrote the handbook PDF once (the restore from `storage/files` was an earlier session; UNVERIFIED here, but all corpus hashes now match: `shasum -c`).
 
 ### G. Next, in order
-1. ~~Diagnostic~~ done 2026-11-26 14:02 local (4 requests; see RESUME HERE).
-2. Checkpoint commit on `phase-1-ingestion` (WIP: summaries pending, smoke test not run; see `git log`). Not merged.
-3. When the owner says so (about 16:15 local), retry both summaries, about 2 requests:
-   `HF_HUB_OFFLINE=1 SELFRAG_MAX_LLM_RETRIES=0 uv run --env-file .env python scripts/retry_summaries.py`, then `uv run python scripts/usage.py --attempts`.
-   Still failing → leave them pending (acceptable until stage 4.8).
-4. Only if both summaries are done: `uv run --env-file .env pytest -m live tests/live` (2 requests). Stop at the first failure.
-5. When the phase is approved: `git checkout main && git merge --no-ff phase-1-ingestion`.
-6. Plan Phase 2 (baseline) in plan mode, with a request estimate (≤ 220, D-025).
+1. ~~Diagnostic~~ done 2026-11-26 14:02 local (4 requests).
+2. ~~Checkpoint commits~~ `e97747d`, `42a80b7` on `phase-1-ingestion`. Not merged.
+3. ~~Summary retry~~ done 16:29 local (2 requests): handbook done, report pending (503).
+4. ~~Live smoke test~~ done 16:34 local (2 requests): 2 passed.
+5. Owner approves the Phase 1 report and the staged list → commit.
+6. When the phase is approved: `git checkout main && git merge --no-ff phase-1-ingestion`.
+7. Plan Phase 2 (baseline) in plan mode, with a request estimate (≤ 220, D-025).
+8. The report summary: retry only when the owner says so (by stage 4.8 at the latest).
 
 ### H. Traps and rules
 - There are two folders named storage: `app/storage/` is code (tracked); `/storage/` at the root is runtime data (ignored).
