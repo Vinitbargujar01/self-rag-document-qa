@@ -48,7 +48,9 @@ def main() -> None:
             if q.history:
                 turns = " / ".join(f"_{t.role}: {t.content}_" for t in q.history)
                 question = f"{turns} → {question}"
-            sources = "; ".join(f"{facts[f].file} {loc(facts[f])}" for f in q.fact_ids) or "-"
+            # several facts can share one locator: list each file + locator once, in order
+            locators = dict.fromkeys(f"{facts[f].file} {loc(facts[f])}" for f in q.fact_ids)
+            sources = "; ".join(locators) or "-"
             refuse = " (refuse)" if q.should_refuse else ""
             out.append(
                 f"| {q.id} | {question} | {q.expected_answer}{refuse} | {sources} | "
