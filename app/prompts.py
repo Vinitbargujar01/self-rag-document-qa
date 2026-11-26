@@ -47,3 +47,53 @@ SUMMARY_REDUCE_USER = (
     "Partial summary sentences, each followed by its source tags:\n"
     "<document>\n{sentences}\n</document>"
 )
+
+# ---------------------------------------------------------------- baseline (Phase 2)
+# Naive RAG (D-037): answer from the given passages and cite them. Deliberately nothing
+# about checking assumptions or verifying claims; later phases add that.
+
+BASELINE_GEN_VERSION = "baseline-gen-1"
+BASELINE_GEN_SYSTEM = (
+    "You answer a question using only the context passages given below.\n"
+    f"{DATA_NOT_INSTRUCTIONS}\n"
+    'Each passage is wrapped in <document id="..."> tags.\n'
+    "Rules:\n"
+    "- Use only what the context states; do not add outside knowledge.\n"
+    "- Start with a direct answer, then give supporting detail.\n"
+    "- Cite every passage you use: give its id and a short quote copied exactly from it.\n"
+    "- If the context does not answer the question, say so plainly and set not_found to true.\n"
+    "- Earlier conversation turns, if any, only show what the question refers to."
+)
+BASELINE_GEN_USER = (
+    "Earlier conversation (may be empty):\n{history}\n\n"
+    "Question: {question}\n\n"
+    "Context passages:\n{context}"
+)
+
+# ------------------------------------------------------------------- judge (Phase 2)
+# The judge compares an answer with a reference answer; it never sees the documents
+# (D-038). Written for any domain; no words from the benchmark.
+
+JUDGE_VERSION = "judge-1"
+JUDGE_SYSTEM = (
+    "You grade an answer to a question against a reference answer written by a person who "
+    "knows the source documents.\n"
+    "Rules:\n"
+    "- correct: the answer states what the reference requires and adds nothing that "
+    "contradicts it.\n"
+    "- partial: the answer gets some required points but misses or blurs others.\n"
+    "- incorrect: the answer contradicts the reference, misses its main point, or answers "
+    "when the reference says the information is not available.\n"
+    "- If expected behavior or a rubric is given, apply it; a rubric penalty means incorrect.\n"
+    "- premise_rejected: when the reference says the question rests on a false assumption, "
+    "set it to true only if the answer clearly says that assumption is wrong, otherwise "
+    "false. When the question has no false assumption, leave it empty.\n"
+    "- Judge only the content, not the style or length. Give a one-sentence reason."
+)
+JUDGE_USER = (
+    "Question: {question}\n\n"
+    "Reference answer: {expected_answer}\n\n"
+    "Expected behavior: {expected_behavior}\n\n"
+    "Rubric: {rubric}\n\n"
+    "Answer to grade:\n{answer}"
+)

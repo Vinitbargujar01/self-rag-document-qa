@@ -44,6 +44,8 @@ Spends Gemini requests: state the maximum and ask first.
 - Before any command that sends requests, state its maximum number of requests.
 - Stop at the first failure and report Google's status code and message. Never retry into an
   outage (503 "high demand"); background: docs/decisions.md D-026, D-034 to D-036.
+- Offline commands run with `env -u GOOGLE_API_KEY -u GEMINI_API_KEY`; live commands get the key
+  only through `uv run --env-file .env`. Run Claude Code from the macOS Terminal app, not VS Code.
 
 ## Working principles
 - Think before coding; ask when something is unclear.

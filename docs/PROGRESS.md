@@ -15,7 +15,11 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
 - Requests: 35 on 2026-11-25, 8 on 2026-11-26, **43 in Phase 1** vs the estimate of 40 (`usage.py --all`). Failed attempts recorded: 3 of the 8 on 2026-11-26; 2026-11-25 has no per-attempt record (35 requests, 6 recorded successes in `llm_cache`).
 - Owner decisions 2026-11-26: no more live retries today; the report summary stays pending (acceptable until stage 4.8) and **must not be retried by any run until the owner says so**.
 - **Data change (ignored `/storage`, not in git), 2026-11-26:** `documents.summary_next_at` for `velmora_annual_report_2025.pdf` moved by a local sqlite UPDATE from 1795694361.2 (2026-11-26 17:29:21 local) to 1795766460 (2026-11-27 13:31 local = 00:01 PT). Before that time no run retries it automatically. **After it, an `ingest_demo.py` run would retry it**, and `retry_summaries.py` ignores the schedule at any time, so don't run either until the owner says so.
-- Next: plan Phase 2 (baseline) on a new branch `phase-2-baseline`, in plan mode, with a request estimate (≤ 220, D-025) (section G).
+- **Phase 2 (baseline) in progress on branch `phase-2-baseline`** (created 2026-11-26 with owner approval; no commit yet). Plan approved in chat; decisions D-037 to D-039 recorded (D-038's pass rule approved 2026-11-26 with the change: traps need verdict correct and premise_rejected). **Offline code written; 477 tests pass** (`HF_HUB_OFFLINE=1 uv run pytest -q`, 2 live deselected). Phase 2 Gemini requests: **0** (today's 8 are all Phase 1; `usage.py`). See "Phase 2" below.
+  - Offline retrieval run done 2026-11-26 18:30 local (0 requests; 75 questions scored; `eval/results/baseline_retrieval.jsonl`; storage fingerprint and the report's `summary_*` unchanged).
+  - Staged dry run done 2026-11-26 18:37 local (A01, U01, T01, TB01, F01): already answered 0, cached 0, to send 5; nothing written; no new `llm_attempts` rows.
+- **API key environment (2026-11-26):** a `GOOGLE_API_KEY` was found in the VS Code terminal environment (`env | grep -c GOOGLE_API_KEY` = 1). The two offline runs above sent nothing (requests stayed 8, `llm_attempts` stayed 4). All project commands now run from the macOS Terminal app; the key is loaded only through `uv run --env-file .env` for live commands.
+- Next: the staged live run, after the owner's go-ahead: at most 5 generate requests, then at most 5 judge requests.
 
 ## Phase 0 – Setup — done, on main (2026-11-25)
 - Built the scaffold, config, spec with its hash check, decisions D-001 to D-025, the corpus and the golden set. Checkpoints: 3 of 3 correct (reported by user).
@@ -90,3 +94,10 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
 - One phase at a time; stop for approval at the end of each phase. Estimate the cost before any paid or large job.
 - Live commands need `--env-file .env`. Never read or print `.env`. Offline tests: `HF_HUB_OFFLINE=1 uv run pytest -q`.
 - `retry_summaries.py` ignores the retry schedule; any `ingest_demo` run also retries due summaries.
+
+## Phase 2 – Baseline (from 2026-11-26) — in progress, branch `phase-2-baseline`
+- **Done:** plan approved; owner answers recorded as D-037 to D-039; settings `baseline_top_k` = 5 and `baseline_max_failures_per_day` = 10 approved and in `app/config.py`; glossary terms; `learning/phase-2.md` skeleton; tests written; **offline code written** (`app/retrieval/naive.py`, `app/baseline.py`, prompts, settings, `eval/metrics.py`, `eval/judge.py`, `eval/baseline_run.py`, `scripts/run_baseline.py`); **477 tests pass** (`HF_HUB_OFFLINE=1 uv run pytest -q`, 2 live deselected).
+- **Not done:** every live run; **no live results yet**; metric targets (D-040).
+- **Index facts (read-only, 2026-11-26):** collection `benchmark`, owner `local`; 59 chunks in SQLite, 59 vectors (384 dimensions) in Chroma; `storage/chroma` is 548 KB, all of `storage` 1.2 MB. A hash of `storage` (except `llm.sqlite*`) was identical before and after these reads.
+- **Requests:** 0 in Phase 2. Plan: 166 of 220 (D-039).
+- **Must not happen:** `ingest_demo.py`, `retry_summaries.py`, or anything that touches the pending report summary (see RESUME HERE).

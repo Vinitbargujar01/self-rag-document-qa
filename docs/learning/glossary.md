@@ -43,3 +43,18 @@ One line per concept, added in the phase where it first appears.
 - **HTTP 429 vs 503:** 429 means "you're over your limit"; 503 means "the service is overloaded right now". Both are retried with backoff.
 - **Attempt log:** one database row per request actually sent (or blocked before sending), with its time, size, outcome and error, so failures can be analysed afterwards instead of guessed.
 - **Selection effect:** a pattern that appears because of which cases get observed, not because of the cases themselves; here, successes are cached and never re-sent, so retries only ever send the calls that failed before.
+
+## Phase 2
+- **Naive RAG:** retrieve once, generate once, with no grading, verification, rewriting or fallback.
+- **Baseline:** a deliberately simple system measured first, so every later improvement has a number to beat.
+- **Top-k:** the k chunks with the highest similarity scores; the baseline uses k = 5.
+- **Dry run:** a run that computes what it would do (how many requests it would send) and sends nothing.
+- **Request cap:** a hard maximum of requests one command may send; failed attempts count, cache hits don't.
+- **LLM-as-judge:** a model scores an answer against a reference answer instead of a person doing it.
+- **Self-judged:** the judge is the same model as the generator, so it may share the generator's blind spots.
+- **Agreement rate:** the share of cases where the judge and a person give the same verdict; with 15 cases it is only a rough estimate.
+- **False refusal:** saying "not in the documents" when the documents do contain the answer.
+- **p50 / p95 latency:** the median response time, and the time that 95% of responses stay under.
+- **Read-only, immutable SQLite:** opening a database so it can't be written (`mode=ro`) and without touching its lock files (`immutable=1`).
+- **WAL (write-ahead log):** SQLite's side file of recent writes; an immutable reader ignores it, so it must be empty first.
+- **Fingerprint:** a set of file hashes taken before and after a run; any difference proves something was written.

@@ -10,6 +10,17 @@ def test_gitignore_excludes_secrets_and_storage() -> None:
     assert "/storage/" in lines
 
 
+def test_eval_results_are_git_ignored() -> None:
+    """Phase 2 per-question results must never be committed; .gitkeep stays tracked."""
+
+    def ignored(path: str) -> bool:
+        return subprocess.run(["git", "check-ignore", "-q", path], cwd=PROJECT_ROOT).returncode == 0
+
+    for name in ("retrieval", "answers", "judged", "failures"):
+        assert ignored(f"eval/results/baseline_{name}.jsonl"), name
+    assert not ignored("eval/results/.gitkeep")
+
+
 def test_env_example_has_placeholder_only() -> None:
     text = (PROJECT_ROOT / ".env.example").read_text()
     assert "GOOGLE_API_KEY=your-google-ai-studio-key-here" in text

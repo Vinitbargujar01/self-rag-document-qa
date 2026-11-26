@@ -106,6 +106,10 @@ class Settings(BaseModel):
     reranker_model: str = "BAAI/bge-reranker-base"
     context_budget_tokens: int = 3000
 
+    # --- Phase 2 baseline (D-037, D-039; owner-approved 2026-11-26) ---
+    baseline_top_k: int = 5  # vector-only, no rerank; equals rerank_keep for a fair Phase 3
+    baseline_max_failures_per_day: int = 10  # per Pacific day; above this a run won't start
+
     # --- Self-RAG caps (rule 13; decision D-002) ---
     grading_mode: Literal["batched", "per_chunk"] = "batched"  # decision D-001
     max_rewrites: int = 2
