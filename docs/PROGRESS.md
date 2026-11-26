@@ -4,7 +4,7 @@ Read [SPEC.md](SPEC.md) and this file at the start of every session. Decisions: 
 Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
 
 ## RESUME HERE
-- Branch `phase-1-ingestion`; `main` = `8b92a78` (Phase 0). Checkpoints `e97747d` (Phase 1 WIP) and `42a80b7` (permissions, CLAUDE.md); not merged (`git log`).
+- **Phase 1 is merged into `main`** (merge commit `27b7413`, `--no-ff`, 2026-11-26; `main` was `8b92a78`). Branch commits: `e97747d` (WIP), `42a80b7` (permissions, CLAUDE.md), `bf95463` (complete except the report summary) (`git log --graph`). Not pushed.
 - State: all 5 documents ready (searchable). Summaries: 4 done, **report pending** (`sqlite documents`).
 - 2026-11-26, live (all retries 0; evidence: `usage.py --attempts`, `eval/results/diagnose_summary.json`):
   - 14:02 local, diagnostic, 4 requests: control OK; report map json_schema 503; report map function_calling OK (not stored); handbook reduce function_calling 503.
@@ -15,12 +15,13 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
 - Requests: 35 on 2026-11-25, 8 on 2026-11-26, **43 in Phase 1** vs the estimate of 40 (`usage.py --all`). Failed attempts recorded: 3 of the 8 on 2026-11-26; 2026-11-25 has no per-attempt record (35 requests, 6 recorded successes in `llm_cache`).
 - Owner decisions 2026-11-26: no more live retries today; the report summary stays pending (acceptable until stage 4.8) and **must not be retried by any run until the owner says so**.
 - **Data change (ignored `/storage`, not in git), 2026-11-26:** `documents.summary_next_at` for `velmora_annual_report_2025.pdf` moved by a local sqlite UPDATE from 1795694361.2 (2026-11-26 17:29:21 local) to 1795766460 (2026-11-27 13:31 local = 00:01 PT). Before that time no run retries it automatically. **After it, an `ingest_demo.py` run would retry it**, and `retry_summaries.py` ignores the schedule at any time, so don't run either until the owner says so.
-- Next: owner approves the Phase 1 report and the staged list → commit → merge (section G).
+- Next: plan Phase 2 (baseline) on a new branch `phase-2-baseline`, in plan mode, with a request estimate (≤ 220, D-025) (section G).
 
 ## Phase 0 – Setup — done, on main (2026-11-25)
 - Built the scaffold, config, spec with its hash check, decisions D-001 to D-025, the corpus and the golden set. Checkpoints: 3 of 3 correct (reported by user).
 
-## Phase 1 – Ingestion (2026-11-25) — open, not committed
+## Phase 1 – Ingestion (2026-11-25 to 2026-11-26) — done, merged into main (`27b7413`), except the report summary (pending)
+- Checkpoints: 3 of 3 correct (2026-11-26; answers in [learning/phase-1.md](learning/phase-1.md)).
 ### B. State (audit 2026-11-25)
 - **Git:** 48 staged, 9 changed again after staging, 2 untracked (`git status --porcelain`).
   - Untracked: `scripts/retry_summaries.py`, `tests/integration/test_summary_status.py`.
@@ -75,11 +76,11 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
 
 ### G. Next, in order
 1. ~~Diagnostic~~ done 2026-11-26 14:02 local (4 requests).
-2. ~~Checkpoint commits~~ `e97747d`, `42a80b7` on `phase-1-ingestion`. Not merged.
+2. ~~Checkpoint commits~~ `e97747d`, `42a80b7`, `bf95463` on `phase-1-ingestion`.
 3. ~~Summary retry~~ done 16:29 local (2 requests): handbook done, report pending (503).
 4. ~~Live smoke test~~ done 16:34 local (2 requests): 2 passed.
-5. Owner approves the Phase 1 report and the staged list → commit.
-6. When the phase is approved: `git checkout main && git merge --no-ff phase-1-ingestion`.
+5. ~~Phase 1 approved~~ by the owner 2026-11-26; checkpoints 3 of 3 correct.
+6. ~~Merged~~ into `main` with `--no-ff`: merge commit `27b7413` (not pushed).
 7. Plan Phase 2 (baseline) in plan mode, with a request estimate (≤ 220, D-025).
 8. The report summary: retry only when the owner says so (by stage 4.8 at the latest).
 

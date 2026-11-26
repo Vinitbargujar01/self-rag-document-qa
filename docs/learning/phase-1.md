@@ -88,7 +88,10 @@ A failed summary no longer fails the document (D-034): the document is `ready` w
 3. `docs/benchmark_review.md` lists the 19 new questions, the C06 rubric and the `newer_info` behavior.
 4. Don't open corpus files with an app that may re-save them. Something modified the handbook PDF at 21:31 and corrupted it. I restored it from the ingested copy (hashes now match), and the new manifest test will flag any future change.
 
-## (g) Checkpoint questions (answers withheld)
+## (g) Checkpoint questions, with the owner's answers (2026-11-26): 3 of 3 correct
 1. Chunk ids are a hash of (document id, index, text) instead of random. What would go wrong during a crash-and-resume if they were random?
+   - **Answer (correct):** If chunk ids were random, a resume after a crash would add the same text again under new ids. Search would return duplicate hits, deletes would miss the old rows, and the vector store and keyword index could drift apart. A deterministic id (hash of document id, index and text) makes re-running a step an overwrite.
 2. Page 39 of the handbook looks readable to a person, but the parser returns no text for it. Why, and how should the app answer a question whose answer is only on that page?
+   - **Answer (correct):** The parser reads the PDF's text layer. Page 39 is only pixels, so there is no text to extract and no chunk exists for it. The app should say the answer isn't in the extractable text, name the image-only page, and say OCR is off.
 3. During the 503 outage, why does a circuit breaker protect the daily quota better than retrying each call more patiently? And why do we count failed attempts as requests?
+   - **Answer (correct):** Patient per-call retries keep spending quota on a service that is down. The breaker stops after one call exhausts its retries and refuses the following calls without sending anything. We count failed attempts as requests because we can't see Google's counter, so the only safe assumption is that every request sent counts.
