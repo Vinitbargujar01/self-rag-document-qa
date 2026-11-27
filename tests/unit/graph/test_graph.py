@@ -11,7 +11,9 @@ from app.graph.nodes import (
     GeneratedAnswer,
     Source,
     Statement,
+    SupportDecision,
     TagDecision,
+    UseDecision,
     chat_answer,
     retrieve,
 )
@@ -135,8 +137,8 @@ def test_overview_and_comparison_say_their_own_path_comes_in_4_8() -> None:
 # ------------------------------------------------------------------------------ graph
 
 
-def test_build_graph_compiles_the_4_3_nodes_with_a_conditional_edge(answer_llm) -> None:
-    app, _, _, _ = graph(answer_llm)
+def test_the_4_3_graph_compiles_its_nodes_with_a_conditional_edge(answer_llm) -> None:
+    app, _, _, _ = graph(answer_llm, last_node="generate_from_context")
     assert isinstance(app, CompiledStateGraph)
     drawn = app.get_graph()
     assert set(drawn.nodes) == {"__start__", "analyze_query", "chat_answer", "retrieve",
@@ -158,7 +160,7 @@ def test_a_chat_question_is_answered_from_the_database_with_one_llm_call(answer_
 
 
 def test_a_lookup_question_retrieves_with_the_users_question(answer_llm) -> None:  # rule 1
-    app, _, retriever, docs = graph(answer_llm)
+    app, _, retriever, docs = graph(answer_llm, last_node="generate_from_context")
     q = "What is the notice period?"
     out = app.invoke(initial_state(q, owner_id="u1", collection_id="c1"))
     assert retriever.calls == [("u1", "c1", q, 5)] and docs.calls == []
@@ -201,9 +203,99 @@ def test_per_chunk_mode_is_wired_from_the_deps(answer_llm) -> None:
 
 
 def test_one_compiled_graph_answers_many_questions(answer_llm) -> None:  # compile once
-    app, backend, _, _ = graph(answer_llm)
+    app, backend, _, _ = graph(answer_llm, last_node="generate_from_context")
     first = app.invoke(initial_state("Summarize the file", owner_id="u1", collection_id="c1"))
     second = app.invoke(initial_state("Hello", owner_id="u1", collection_id="c1"))
     assert (first["intent"], second["intent"]) == ("overview", "chat")
     assert [e["node"] for e in second["trace"]] == ["analyze_query", "chat_answer"]  # fresh state
     assert len(backend.calls) == 4  # analyze + IsREL + generate, then analyze for the chat
+
+
+def test_graph_deps_carry_the_revision_cap_and_the_call_limit(answer_llm) -> None:  # D-002
+    llm, _ = answer_llm()
+    deps = GraphDeps(llm=llm, retriever=FixedRetriever([]), list_documents=DocList(), k=5)
+    assert (deps.max_revisions, deps.max_llm_calls) == (2, 20)
+
+
+# ------------------------------------------------------------ the 4.6 graph (default)
+
+
+def checking(issup_verdicts, isuse="useful"):
+    """Fake LLM for the full graph: analyze/IsREL/generate as above; IsSUP answers come from
+    `issup_verdicts` in order (verdict, unsupported S-tags); IsUSE answers `isuse`."""
+    base, verdicts, seen = by_intent(INTENTS), list(issup_verdicts), []
+    # each revision changes the text: an unchanged answer would be answered from the cache
+
+    def respond(schema, messages):
+        if schema is SupportDecision:
+            issup, tags = verdicts.pop(0)
+            return schema(issup=issup, unsupported_claims=["c"] if tags else [],
+                          unsupported_statements=tags)  # fmt: skip
+        if schema is UseDecision:
+            return schema(isuse=isuse, reason="stub")
+        if schema is GeneratedAnswer:  # two statements, so one unsupported is a partial
+            revisions = sum("Unsupported claims:" in str(m) for _, m in seen)  # earlier revises
+            seen.append((schema, messages))
+            second = f"Two (rev {revisions})." if "Unsupported claims:" in str(messages) else "Two."
+            return schema(statements=[
+                Statement(text="One.", sources=[Source(tag="C1", quote="text")]),
+                Statement(text=second, sources=[Source(tag="C2", quote="text c2")]),
+            ], not_covered=[])  # fmt: skip
+        return base(schema, messages)
+
+    return respond
+
+
+def full_graph(answer_llm, respond):
+    llm, backend = answer_llm(FakeAnswerBackend(respond=respond))
+    deps = GraphDeps(llm=llm, retriever=FixedRetriever(["c1", "c2"]), list_documents=DocList(),
+                     k=5)  # fmt: skip
+    return build_graph(deps), backend
+
+
+Q = "What is the notice period?"
+
+
+def test_the_default_graph_wires_is_sup_revise_and_is_use(answer_llm) -> None:
+    app, _ = full_graph(answer_llm, checking([]))
+    drawn = app.get_graph()
+    assert {"is_sup", "revise_answer", "is_use"} <= set(drawn.nodes)
+    edges = {(e.source, e.target) for e in drawn.edges}
+    assert {("generate_from_context", "is_sup"), ("revise_answer", "is_sup"),
+            ("is_use", "__end__")} <= edges  # fmt: skip
+    conditional = {(e.source, e.target) for e in drawn.edges if e.conditional}
+    assert {("is_sup", "is_use"), ("is_sup", "revise_answer"), ("is_sup", "__end__")} <= conditional
+
+
+def test_a_fully_supported_answer_is_checked_for_use_and_gets_confidence(answer_llm) -> None:
+    app, backend = full_graph(answer_llm, checking([("fully_supported", [])]))
+    out = app.invoke(initial_state(Q, owner_id="u1", collection_id="c1"))
+    assert [e["node"] for e in out["trace"]][-3:] == ["generate_from_context", "is_sup", "is_use"]
+    assert out["issup"] == "fully_supported" and out["isuse"] == "useful"
+    assert out["confidence"] == "high"  # two distinct cited chunks (c1, c2)
+    assert out["answer"] == "One. [a.pdf, p.2]\nTwo. [a.pdf, p.2]" and out["llm_calls"] == 5
+
+
+def test_a_partial_answer_is_revised_at_most_twice_then_stops(answer_llm) -> None:  # D-002
+    partial = ("partially_supported", ["S1"])
+    app, backend = full_graph(answer_llm, checking([partial, partial, partial]))
+    out = app.invoke(initial_state(Q, owner_id="u1", collection_id="c1"))
+    path = [e["node"] for e in out["trace"]]
+    assert path[4:] == ["is_sup", "revise_answer", "is_sup", "revise_answer", "is_sup"]
+    assert out["revise_tries"] == 2 and "is_use" not in path
+    assert out.get("confidence") is None  # 4.7 decides confidence after a cap
+
+
+def test_a_revision_that_fixes_the_answer_goes_on_to_is_use(answer_llm) -> None:
+    app, _ = full_graph(answer_llm, checking([("partially_supported", ["S1"]),
+                                              ("fully_supported", [])]))  # fmt: skip
+    out = app.invoke(initial_state(Q, owner_id="u1", collection_id="c1"))
+    assert [e["node"] for e in out["trace"]][-3:] == ["revise_answer", "is_sup", "is_use"]
+    assert out["revise_tries"] == 1 and out["isuse"] == "useful"
+
+
+def test_no_support_stops_without_revising(answer_llm) -> None:  # 4.7 adds the rewrite
+    app, _ = full_graph(answer_llm, checking([("no_support", [])]))
+    out = app.invoke(initial_state(Q, owner_id="u1", collection_id="c1"))
+    assert [e["node"] for e in out["trace"]][-1] == "is_sup" and out["issup"] == "no_support"
+    assert out["answer"] is None  # nothing verified, nothing covered: no answer shown

@@ -136,3 +136,29 @@ def test_a_503_keeps_the_d043_rule_when_parse_rows_are_on(answer_llm, tmp_path) 
     report = run(llm, jobs, tmp_path, parse_failure_limit=2)
     assert report.failed == ["j1"] and report.stopped is None  # skipped, then went on
     assert [r["id"] for r in rows(tmp_path)] == ["j2"] and report.parse_failed == []
+
+
+# ------------------------------------------------- group 2: worst-case extra calls (D-058)
+
+
+def test_worst_extra_calls_count_in_the_dry_run(answer_llm, tmp_path) -> None:
+    llm, _ = answer_llm(Backend())
+    job = double_job(llm, 1)
+    job.worst_extra = 5  # calls that depend on results (revise, IsUSE) and can't be listed
+    report = run(llm, [job], tmp_path, dry_run=True)
+    assert report.would_send == 2 + 5 and report.cached == 0  # extras are never cached
+
+
+def test_the_cap_counts_worst_extra_calls_before_a_job_starts(answer_llm, tmp_path) -> None:
+    llm, backend = answer_llm(Backend())
+    job = double_job(llm, 1)
+    job.worst_extra = 5
+    report = run(llm, [job], tmp_path, max_requests=6)
+    assert report.stopped == "cap" and backend.calls == []  # 2 + 5 > 6
+
+
+def test_a_job_that_needs_no_call_counts_none(answer_llm, tmp_path) -> None:
+    llm, _ = answer_llm(Backend())
+    job = _Job(SimpleNamespace(id="j1"), [], lambda: {"id": "j1", "cached": 0}, needs=[])
+    report = run(llm, [job], tmp_path, dry_run=True)
+    assert report.would_send == 0

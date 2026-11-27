@@ -31,8 +31,18 @@ from app.prompts import (
     ISREL_CHUNK_SYSTEM,
     ISREL_CHUNK_USER,
     ISREL_CHUNK_VERSION,
+    ISSUP_SYSTEM,
+    ISSUP_USER,
+    ISSUP_VERSION,
+    ISUSE_SYSTEM,
+    ISUSE_USER,
+    ISUSE_VERSION,
+    REVISE_SYSTEM,
+    REVISE_USER,
+    REVISE_VERSION,
 )
 from app.retrieval.naive import ChunkRecord
+from app.textnorm import quote_in_text
 
 ListDocuments = Callable[[str, str], list[dict]]  # (owner_id, collection_id) -> rows
 GradingMode = Literal["batched", "per_chunk"]
@@ -435,3 +445,294 @@ def generate_from_context(state: GraphState, *, llm: LLMClient) -> dict:
             _entry("generate_from_context", f"{len(statements)} statements", reason, start, info)
         ],
     }
+
+
+# --------------------------------------------------------------------- is_sup (IsSUP)
+
+
+def code_check(
+    statements: Sequence[DraftStatement], chunks: Sequence[ChunkRecord]
+) -> list[DraftStatement | None]:
+    """Rule 17 (D-011), before any LLM call: per statement, a copy keeping only its valid
+    sources (the chunk was shown and the quote is in that chunk's text), or None when no
+    source is valid. The input statements are never changed."""
+    by_id = {c.chunk_id: c for c in chunks}
+    out: list[DraftStatement | None] = []
+    for s in statements:
+        valid = [
+            src
+            for src in s.sources
+            if src.chunk_id in by_id and quote_in_text(src.quote, by_id[src.chunk_id].text)
+        ]
+        out.append(DraftStatement(s.text, valid) if valid else None)
+    return out
+
+
+class SupportDecision(BaseModel):
+    """The spec's {issup, unsupported_claims}, plus the tags of the statements they belong
+    to (D-058), so code knows which statements are verified."""
+
+    issup: Literal["fully_supported", "partially_supported", "no_support"] = Field(
+        description="The overall verdict, set by the rules in the instructions."
+    )
+    unsupported_claims: list[str] = Field(
+        description="Each unsupported claim, written as a short sentence; empty if none."
+    )
+    unsupported_statements: list[str] = Field(
+        description="The tag (for example S2) of every statement with an unsupported claim."
+    )
+
+
+_STATEMENT_TEXT = re.compile(r"<(/?)(statement|document|source)", re.IGNORECASE)
+_STATEMENT_TAG = re.compile(r"<(/?)statement", re.IGNORECASE)
+
+
+def _escape_statement(text: str) -> str:
+    return _STATEMENT_TEXT.sub(r"&lt;\1\2", text)
+
+
+def issup_messages(
+    question: str, checked: Sequence[tuple[str, DraftStatement]], chunks: Sequence[ChunkRecord]
+) -> Messages:
+    """Statements S1..Sn with the tags of the passages they cite; each cited passage once,
+    tagged C1..Cm in first-cited order. Passages nobody cites are not shown."""
+    by_id = {c.chunk_id: c for c in chunks}
+    ctag: dict[str, str] = {}
+    lines = []
+    for stag, s in checked:
+        for src in s.sources:
+            if src.chunk_id not in ctag:
+                ctag[src.chunk_id] = f"C{len(ctag) + 1}"
+        cites = " ".join(dict.fromkeys(ctag[src.chunk_id] for src in s.sources))
+        lines.append(f'<statement tag="{stag}" cites="{cites}">{_escape_statement(s.text)}'
+                     "</statement>")  # fmt: skip
+    # passage text can't fake a statement tag either (its own <document> tags are untouched)
+    passages = "\n\n".join(
+        _STATEMENT_TAG.sub(r"&lt;\1statement", document_block(tag, by_id[cid]))
+        for cid, tag in ctag.items()
+    )
+    human = ISSUP_USER.format(question=question, statements="\n".join(lines), passages=passages)
+    return [("system", ISSUP_SYSTEM), ("human", human)]
+
+
+@dataclass
+class SupportResult:
+    issup: str
+    verified: list[DraftStatement]
+    unsupported_claims: list[str]
+    info: CallInfo | None
+    reason: str
+    decision: SupportDecision | None = None  # the model's raw answer (None without a call)
+
+
+def _statement_tag(raw: str) -> str:
+    """S-tags as the model may write them: "S2", "s2", " S2 " or a bare "2"."""
+    tag = raw.strip().upper()
+    return f"S{tag}" if tag.isdigit() else tag
+
+
+CODE_FAILURE = " (no cited quote was found in its passage)"
+
+
+def _passing(statements, chunks) -> tuple[list[str], list[tuple[str, DraftStatement]]]:
+    checked = code_check(statements, chunks)
+    failed = [s.text + CODE_FAILURE for s, c in zip(statements, checked, strict=True) if c is None]
+    passing = [c for c in checked if c is not None]
+    return failed, [(f"S{i}", s) for i, s in enumerate(passing, 1)]
+
+
+def issup_call_messages(
+    question: str, statements: Sequence[DraftStatement], chunks: Sequence[ChunkRecord]
+) -> Messages | None:
+    """The messages support_check would send, or None when it makes no call."""
+    if not statements:
+        return None
+    _, tagged = _passing(statements, chunks)
+    return issup_messages(question, tagged, chunks) if tagged else None
+
+
+def support_check(
+    question: str,
+    statements: Sequence[DraftStatement],
+    chunks: Sequence[ChunkRecord],
+    llm: LLMClient,
+) -> SupportResult:
+    """D-058: the code check, then one strict call on the statements that pass; code decides
+    the verdict from the statements (the model's own verdict counts only when stricter)."""
+    if not statements:
+        return SupportResult("no_support", [], [], None, "no statements")
+    failed, tagged = _passing(statements, chunks)
+    if not tagged:
+        reason = f"code check: 0 of {len(statements)} statements have a valid source; no call"
+        return SupportResult("no_support", [], failed, None, reason)
+    out, info = llm.structured(
+        "issup",
+        SupportDecision,
+        issup_messages(question, tagged, chunks),
+        ISSUP_VERSION,
+        label="is_sup",
+    )
+    tags = {t for t, _ in tagged}
+    listed = {_statement_tag(t) for t in out.unsupported_statements}
+    unknown = sorted(listed - tags)
+    verified = [s for t, s in tagged if t not in listed]
+    # Strict (rule 3): any sign of an unsupported claim that can't be placed on a statement
+    # verifies nothing, whatever the model's own verdict says.
+    claims_unplaced = bool(out.unsupported_claims) and not listed & tags
+    if (
+        out.issup == "no_support"
+        or (out.issup == "partially_supported" and not listed & tags)
+        or unknown
+        or claims_unplaced
+    ):
+        verified = []
+    if len(verified) == len(statements):
+        issup = "fully_supported"
+    elif not verified:
+        issup = "no_support"
+    else:
+        issup = "partially_supported"
+    reason = (
+        f"code check: {len(tagged)} of {len(statements)} passed; model: {out.issup}; "
+        f"verified {len(verified)} of {len(statements)}"
+    )
+    if unknown:
+        reason += f"; unknown statement tags {unknown}"
+    claims = list(out.unsupported_claims) + failed
+    return SupportResult(issup, verified, claims, info, reason, decision=out)
+
+
+def is_sup(state: GraphState, *, llm: LLMClient) -> dict:
+    """Checks the statements against the relevant chunks for the user's question; only the
+    verified statements reach `answer` (rule 3)."""
+    start = time.perf_counter()
+    result = support_check(
+        state["question"], state.get("statements") or [], state.get("relevant_docs") or [], llm
+    )
+    calls = state.get("llm_calls", 0) + (1 if result.info else 0)
+    return {
+        "issup": result.issup,
+        "unsupported_claims": result.unsupported_claims,
+        "verified_statements": result.verified,
+        "answer": render_answer(result.verified, state.get("not_covered") or []),
+        "llm_calls": calls,
+        "trace": [_entry("is_sup", result.issup, result.reason, start, result.info)],
+    }
+
+
+# ---------------------------------------------------------------------- revise_answer
+
+
+def revise_messages(
+    question: str,
+    statements: Sequence[DraftStatement],
+    claims: Sequence[str],
+    chunks: Sequence[ChunkRecord],
+) -> Messages:
+    """The current statements with the tags of the passages they cite, the unsupported
+    claims, and every relevant passage tagged as in generation (C1..Cn)."""
+    tags = dict(zip((c.chunk_id for c in chunks), _tags(len(chunks)), strict=True))
+    lines = []
+    for s in statements:
+        # each source with its quote, so a kept statement needn't be re-quoted (review issue 3)
+        sources = "".join(
+            f'<source tag="{tags[x.chunk_id]}">{_escape_statement(x.quote)}</source>'
+            for x in s.sources
+            if x.chunk_id in tags
+        )
+        lines.append(f"<statement>{_escape_statement(s.text)}{sources}</statement>")
+    human = REVISE_USER.format(
+        question=question,
+        statements="\n".join(lines),
+        claims="\n".join(f"- {_escape_statement(c)}" for c in claims),
+        # passage text can't fake a statement or source tag either (rule 19, review issue 4)
+        passages="\n\n".join(
+            _STATEMENT_TAG.sub(r"&lt;\1statement", document_block(t, c))
+            for c, t in zip(chunks, _tags(len(chunks)), strict=True)
+        ),  # fmt: skip
+    )
+    return [("system", REVISE_SYSTEM), ("human", human)]
+
+
+def revise_answer(state: GraphState, *, llm: LLMClient) -> dict:
+    """Fixes or removes only the unsupported claims (rule 5); the result is unverified until
+    is_sup checks it again. revise_tries is global per question (D-002)."""
+    start = time.perf_counter()
+    relevant = list(state.get("relevant_docs") or [])
+    claims = list(state.get("unsupported_claims") or [])
+    out, info = llm.structured(
+        "generator",
+        GeneratedAnswer,
+        revise_messages(state["question"], state.get("statements") or [], claims, relevant),
+        REVISE_VERSION,
+        label="revise_answer",
+    )
+    statements, unknown = resolve_statements(out, relevant)
+    tries = state.get("revise_tries", 0) + 1
+    n = len(claims)
+    reason = (
+        f"revision {tries}: {n} unsupported claim{'s' if n != 1 else ''}; unverified until is_sup"
+    )
+    if unknown:
+        reason += f"; unknown tags {unknown}"
+    return {
+        "statements": statements,
+        "not_covered": list(out.not_covered),
+        "answer": None,
+        "revise_tries": tries,
+        "llm_calls": state.get("llm_calls", 0) + 1,
+        "trace": [_entry("revise_answer", f"{len(statements)} statements", reason, start, info)],
+    }
+
+
+# --------------------------------------------------------------------- is_use (IsUSE)
+
+
+class UseDecision(BaseModel):
+    isuse: Literal["useful", "not_useful"] = Field(
+        description="useful or not_useful, by the rules in the instructions."
+    )
+    reason: str = Field(description="One sentence explaining the choice.")
+
+
+def isuse_messages(question: str, answer: str) -> Messages:
+    human = ISUSE_USER.format(question=question, answer=_escape_statement(answer))
+    return [("system", ISUSE_SYSTEM), ("human", human)]
+
+
+def confidence_for(issup: str | None, verified: Sequence[DraftStatement]) -> str | None:
+    """D-050, from verification only: fully supported with at least 2 distinct cited chunks
+    is high, with 1 is medium. Everything else is decided in 4.7 (D-058)."""
+    if issup != "fully_supported":
+        return None
+    cited = {src.chunk_id for s in verified for src in s.sources if src.chunk_id}
+    if len(cited) >= 2:
+        return "high"
+    return "medium" if cited else None
+
+
+def is_use(state: GraphState, *, llm: LLMClient) -> dict:
+    """Whether the verified answer addresses the user's question; confidence is set only on
+    the useful path."""
+    start = time.perf_counter()
+    answer = state.get("answer")
+    calls = state.get("llm_calls", 0)
+    if not answer:
+        entry = _entry("is_use", "not_useful", "no verified answer; no call", start)
+        return {"isuse": "not_useful", "use_reason": "no verified answer", "llm_calls": calls,
+                "trace": [entry]}  # fmt: skip
+    out, info = llm.structured(
+        "isuse", UseDecision, isuse_messages(state["question"], answer), ISUSE_VERSION,
+        label="is_use",
+    )  # fmt: skip
+    update = {
+        "isuse": out.isuse,
+        "use_reason": out.reason,
+        "llm_calls": calls + 1,
+        "trace": [_entry("is_use", out.isuse, out.reason, start, info)],
+    }
+    if out.isuse == "useful":
+        update["confidence"] = confidence_for(
+            state.get("issup"), state.get("verified_statements") or []
+        )
+    return update

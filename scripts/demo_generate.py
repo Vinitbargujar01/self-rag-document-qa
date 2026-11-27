@@ -108,7 +108,7 @@ def main() -> int:
             facts = {f.id: f for f in load_facts(s.corpus_dir / "facts.json")}
             report = run_generate_demo(
                 demo_questions(golden),
-                graph=build_graph(deps),  # the 4.3 graph
+                graph=build_graph(deps, last_node="generate_from_context"),  # 4.3 graph
                 llm=llm,
                 retriever=retriever,
                 k=s.rerank_keep,

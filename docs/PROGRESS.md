@@ -41,8 +41,17 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
   24 cached; source validity 28/28, 0 unknown tags; LLM calls median 3, max 3; no call on
   U04, U06, T07. Never re-run it (`eval/results/phase4_3_demo.jsonl`).
 - **Group {4.1 to 4.3} approved 2026-11-28** (D-057; report [learning/phase-4.md](learning/phase-4.md);
-  checkpoints answered by Claude Code at the owner's request). **Next:** the owner's approval
-  of the plan for group {4.4, 4.5, 4.6}; grader cases reviewed by flags only (D-057).
+  checkpoints answered by Claude Code at the owner's request).
+- **Group {4.4, 4.5, 4.6} (2026-11-28): offline code done, not committed** (plan approved,
+  `docs/plans/phase-4-group-2.md`, D-058; executed with superpowers:executing-plans). is_sup
+  (code check + strict call), revise_answer, is_use + confidence, full graph with the cap and
+  call limit, injection test, 25 IsSUP + 25 IsUSE cases (8 flagged). 880 tests pass, ruff
+  clean, spec OK. Dry run: cases 25 + 25, demo exact 8 + worst 40 = at most 98 of 104.
+  **Owner reviewed the 8 flagged cases 2026-11-28: all labels agreed** (SUP01, SUP03, SUP09,
+  SUP10, SUP19, USE07, USE13, USE14; D-057). One group commit (not three: shared files). One
+  fresh code review (superpowers:requesting-code-review, owner exception) before the commit:
+  verdict "with fixes"; 1 critical + 3 important fixed test first, 7 minor deferred (ledger).
+  **Next:** the owner's OK on the staged list, commit, then the live run (`--max-flash 98`).
   Open for 4.7: T07 got 0 of 5 relevant, including both chunks that disprove its premise.
   Open: `doc_ids` filter in retrieve by 4.8; `build_retriever` to `app/retrieval/` before Phase 6.
 - *Phase 2 notes below.* Phase 2 was merged into `main` (`a4b3761`) before Phase 3 started.

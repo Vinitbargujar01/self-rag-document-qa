@@ -89,3 +89,8 @@ One line per concept, added in the phase where it first appears.
 - **Rendering in code:** the program, not the model, builds the answer text and its citations from the structured output, so every citation can be checked.
 - **Unverified answer:** an answer produced before the support check (IsSUP) has passed it; it is never shown as verified (rule 3).
 - **Cache peek:** reading a cached LLM answer without sending a request, so a dry run knows the next prompt exactly.
+- **Code check:** a deterministic test that needs no model, here: is the cited tag real and is the quote really in that chunk.
+- **Claim-level support:** each claim is judged against the passages it cites, not the answer as a whole.
+- **Verified statement:** a statement that passed both the code check and the LLM support check; only these are shown.
+- **Revision loop:** fix the unsupported claims, then check the answer again, at most twice per question.
+- **Usefulness check:** whether the verified answer actually addresses what the question asked.

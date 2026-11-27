@@ -62,6 +62,20 @@ def peek(llm: LLMClient, spec: CallSpec) -> BaseModel | None:
     return spec.schema.model_validate_json(hit[0]) if hit else None
 
 
+def relevant_from_cache(
+    question: str, chunks: list[ChunkRecord], llm: LLMClient
+) -> list[ChunkRecord] | None:
+    """The chunks batched IsREL kept, read from its cached answer; None when not cached."""
+    isrel = CallSpec(
+        "isrel", BatchRelevance, isrel_batch_messages(question, chunks), ISREL_BATCH_VERSION
+    )
+    graded = peek(llm, isrel)
+    if graded is None:
+        return None
+    flags = batch_grade(graded, len(chunks), CallInfo(model="", cached=True)).flags
+    return [c for c, keep in zip(chunks, flags, strict=True) if keep]
+
+
 def plan_calls(question: str, chunks: list[ChunkRecord], llm: LLMClient) -> list[CallSpec]:
     """Every call the 4.3 graph (batched grading) makes for one question, built the way the
     graph builds them."""
@@ -74,12 +88,9 @@ def plan_calls(question: str, chunks: list[ChunkRecord], llm: LLMClient) -> list
     isrel = CallSpec(
         "isrel", BatchRelevance, isrel_batch_messages(question, chunks), ISREL_BATCH_VERSION
     )
-    graded = peek(llm, isrel)
-    if graded is None:
+    relevant = relevant_from_cache(question, chunks, llm)
+    if relevant is None:
         relevant = list(chunks)  # not known yet: the worst case
-    else:
-        flags = batch_grade(graded, len(chunks), CallInfo(model="", cached=True)).flags
-        relevant = [c for c, keep in zip(chunks, flags, strict=True) if keep]
     specs = [analyze, isrel]
     if relevant:
         specs.append(

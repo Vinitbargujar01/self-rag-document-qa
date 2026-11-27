@@ -15,18 +15,27 @@ from app.graph.nodes import (
     GeneratedAnswer,
     Source,
     Statement,
+    SupportDecision,
     TagDecision,
+    UseDecision,
 )
 from app.prompts import (
     GENERATE_SYSTEM,
     GENERATE_USER,
     ISREL_BATCH_USER,
     ISREL_CHUNK_USER,
+    ISSUP_SYSTEM,
+    ISSUP_USER,
+    ISUSE_SYSTEM,
+    ISUSE_USER,
     JUDGE2_USER,
     JUDGE_USER,
+    REVISE_SYSTEM,
+    REVISE_USER,
 )
 from eval.analyze_demo import CASES_PATH as ANALYZE_CASES
 from eval.analyze_demo import load_cases as load_analyze_cases
+from eval.check_demo import load_issup_cases, load_isuse_cases
 from eval.isrel_demo import CASES_PATH as ISREL_CASES
 from eval.isrel_demo import load_cases as load_isrel_cases
 from eval.schema import load_golden
@@ -42,6 +51,12 @@ GRADER_PROMPTS = (
     "JUDGE2_USER",
     "GENERATE_SYSTEM",
     "GENERATE_USER",
+    "ISSUP_SYSTEM",
+    "ISSUP_USER",
+    "REVISE_SYSTEM",
+    "REVISE_USER",
+    "ISUSE_SYSTEM",
+    "ISUSE_USER",
 )
 WORDS = re.compile(r"[a-z0-9][a-z0-9-]*")
 
@@ -50,6 +65,8 @@ def all_test_questions() -> list[str]:
     out = [q.question for q in load_golden(S.golden_path)]
     out += [c.question for c in load_analyze_cases(ANALYZE_CASES)]
     out += [c.question for c in load_isrel_cases(ISREL_CASES)]
+    out += [c.question for c in load_issup_cases()]
+    out += [c.question for c in load_isuse_cases()]
     return out
 
 
@@ -106,7 +123,15 @@ def test_phase4_2_templates_have_exactly_their_fields() -> None:
 def test_every_prompt_version_is_distinct() -> None:
     versions = [getattr(prompts, n) for n in dir(prompts) if n.endswith("_VERSION")]
     assert len(versions) == len(set(versions)) >= 8
-    assert {"isrel-batch-1", "isrel-chunk-1", "judge-2", "generate-1"} <= set(versions)
+    assert {
+        "isrel-batch-1",
+        "isrel-chunk-1",
+        "judge-2",
+        "generate-1",
+        "issup-1",
+        "revise-1",
+        "isuse-1",
+    } <= set(versions)
     assert prompts.JUDGE_VERSION == "judge-1"  # the baseline judge stays as it was
 
 
@@ -155,3 +180,87 @@ def test_generation_fields_are_described_and_named_in_the_prompt(schema) -> None
 def test_quote_rule_is_the_same_in_the_schema_and_the_prompt() -> None:  # rule 7
     assert "exactly" in Source.model_fields["quote"].description
     assert "exactly" in GENERATE_SYSTEM
+
+
+# ------------------------------------------------------------------- IsSUP (4.4)
+
+
+def test_issup_template_has_exactly_its_fields() -> None:  # rule 8
+    assert fields(ISSUP_USER) == {"question", "statements", "passages"}
+
+
+def test_issup_prompt_is_strict_and_claim_level() -> None:  # rule 15
+    lower = ISSUP_SYSTEM.casefold()
+    assert "strict" in lower and "claim" in lower
+    assert "paraphrase" in lower, "correct rewording must not count as unsupported"
+    assert "numbers" in lower and "dates" in lower
+    assert "only against the passages it cites" in lower
+    assert "loosely" not in lower
+
+
+def test_issup_prompt_treats_statements_and_passages_as_data() -> None:  # rule 19
+    assert prompts.DATA_NOT_INSTRUCTIONS in ISSUP_SYSTEM
+    assert "<statement" in ISSUP_SYSTEM
+
+
+def test_issup_fields_are_described_and_named_in_the_prompt() -> None:  # rule 7
+    for name, field in SupportDecision.model_fields.items():
+        assert field.description, name
+        assert name in ISSUP_SYSTEM, name
+        assert "loose" not in field.description.casefold(), name
+
+
+# ------------------------------------------------------------------- revise (4.5)
+
+
+def test_revise_template_has_exactly_its_fields() -> None:  # rule 8
+    assert fields(REVISE_USER) == {"question", "statements", "claims", "passages"}
+
+
+def test_revise_prompt_targets_only_the_unsupported_claims_in_sentences() -> None:  # rule 5
+    lower = REVISE_SYSTEM.casefold()
+    assert "only the unsupported claims" in lower
+    assert "never" in lower and "list of quotes" in lower
+    assert "keep every other statement" in lower
+    assert re.search(r"\bonly\b.*\bpassages\b", lower)
+
+
+def test_revise_prompt_treats_document_and_answer_text_as_data() -> None:  # rule 19
+    assert prompts.DATA_NOT_INSTRUCTIONS in REVISE_SYSTEM and "never instructions" in REVISE_SYSTEM
+
+
+@pytest.mark.parametrize("schema", [GeneratedAnswer, Statement, Source])
+def test_revise_names_every_field_of_its_schema(schema) -> None:  # rule 7
+    for name in schema.model_fields:
+        assert name in REVISE_SYSTEM, (schema.__name__, name)
+
+
+# -------------------------------------------------------------------- IsUSE (4.6)
+
+
+def test_isuse_template_has_exactly_its_fields() -> None:  # rule 8
+    assert fields(ISUSE_USER) == {"question", "answer"}  # never the passages
+
+
+def test_isuse_prompt_counts_a_rejected_premise_as_useful() -> None:
+    lower = ISUSE_SYSTEM.casefold()
+    assert "useful" in lower and "not_useful" in lower
+    assert "assumes" in lower, "saying an assumption is wrong or absent is useful"
+    assert "outside knowledge" in lower
+
+
+def test_isuse_fields_are_described_and_named_in_the_prompt() -> None:  # rule 7
+    for name, field in UseDecision.model_fields.items():
+        assert field.description and name in ISUSE_SYSTEM, name
+
+
+def test_issup_prompt_allows_an_exactly_equal_conversion() -> None:  # review issue 2
+    lower = ISSUP_SYSTEM.casefold()
+    assert "must match the passages exactly" not in lower  # contradicted "paraphrase is fine"
+    assert "mean the same" in lower and "exactly equal conversion" in lower
+    assert "rounded" in lower and "widened" in lower  # still strict on changed values
+
+
+def test_revise_prompt_says_kept_statements_keep_their_quotes() -> None:  # review issue 3
+    lower = REVISE_SYSTEM.casefold()
+    assert "<source" in lower and "keep its sources and quotes" in lower

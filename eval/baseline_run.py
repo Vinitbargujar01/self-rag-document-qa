@@ -223,6 +223,9 @@ class _Job:
     needs: list[CallSpec] | None = None
     # 4.2 Gemma runs only (D-052): the result row for a parse failure, if rows are wanted.
     on_parse_failure: Callable[[Exception], dict] | None = None
+    # Group 2 (D-058): calls that depend on earlier results (revise, IsUSE) and can't be
+    # listed in advance; the dry run and the cap count them as a worst case.
+    worst_extra: int = 0
 
 
 def _run(
@@ -252,10 +255,13 @@ def _run(
     start = llm.requests_sent
     in_a_row = 0
     for job in jobs:
-        specs = job.needs or [CallSpec(role, schema, job.messages, version)]
-        pending = sum(not _is_cached(llm, s.role, s.schema, s.messages, s.version) for s in specs)
+        specs = (
+            job.needs if job.needs is not None else [CallSpec(role, schema, job.messages, version)]
+        )
+        uncached = sum(not _is_cached(llm, s.role, s.schema, s.messages, s.version) for s in specs)
+        pending = uncached + job.worst_extra
         if dry_run:
-            report.cached += len(specs) - pending
+            report.cached += len(specs) - uncached
             report.would_send += pending
             continue
         if pending and llm.requests_sent - start + pending > max_requests:
