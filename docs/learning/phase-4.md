@@ -104,3 +104,14 @@ Gemini use: flash-lite 67 of 450 on 2026-11-27 PT; Gemma 7.
    that the safer choice here?
 3. Why does the model return tags and quotes instead of writing `[file, p.N]` citations
    itself? What does that make possible in stage 4.4?
+
+**Checkpoint outcome (2026-11-28):** the owner asked Claude Code to answer the three questions
+instead of answering them; the answers were given in chat (Q1: the user's `question`, so a
+rewritten query never changes what is answered; Q2: a wrongly kept chunk is removed later by
+the strict IsSUP check, a wrongly dropped one is lost for good, as in T07; Q3: code builds the
+locators and can check every tag and quote exactly before any LLM call, rule 17). Recorded as
+**not answered by the owner**.
+
+## Owner approval
+Group {4.1 to 4.3} approved by the owner in chat on 2026-11-28 (D-049). Grader-case review for
+later groups: Claude Code flags the borderline cases and the owner reviews only those (D-057).

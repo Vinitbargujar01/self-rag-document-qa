@@ -40,8 +40,9 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
   new per-pass field `not_covered`). **Live run 2026-11-27 11:46 PT:** 9 of 9 flash-lite ok,
   24 cached; source validity 28/28, 0 unknown tags; LLM calls median 3, max 3; no call on
   U04, U06, T07. Never re-run it (`eval/results/phase4_3_demo.jsonl`).
-- **Group {4.1 to 4.3} report:** [learning/phase-4.md](learning/phase-4.md). **Next:** the
-  owner's answers to its 3 checkpoint questions and the group approval; then plan 4.4.
+- **Group {4.1 to 4.3} approved 2026-11-28** (D-057; report [learning/phase-4.md](learning/phase-4.md);
+  checkpoints answered by Claude Code at the owner's request). **Next:** the owner's approval
+  of the plan for group {4.4, 4.5, 4.6}; grader cases reviewed by flags only (D-057).
   Open for 4.7: T07 got 0 of 5 relevant, including both chunks that disprove its premise.
   Open: `doc_ids` filter in retrieve by 4.8; `build_retriever` to `app/retrieval/` before Phase 6.
 - *Phase 2 notes below.* Phase 2 was merged into `main` (`a4b3761`) before Phase 3 started.
