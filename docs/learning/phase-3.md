@@ -119,6 +119,51 @@ All-facts per question type (reported, not gated), as all-facts@5 / all-facts in
   from rerank scores ("strong rerank scores"). The reranker is off (D-046), so Phase 4
   must choose another signal, for example RRF scores or the grader's relevance verdicts,
   and set its thresholds from the benchmark.
+- **For Phase 7: hybrid can bury a passage that only vector search finds (paraphrased
+  questions).** Found 2026-11-27 while answering checkpoint question 3; re-run and
+  reproduced the same day on branch `docs-phase3-hybrid-weakness` (read-only, offline,
+  0 requests, storage fingerprint unchanged, all 12 ranks equal to the first run).
+  - **Method:** keyword and vector search each return k = 25 chunks; hybrid is RRF
+    (k = 60) over those two pools of 25 (the Phase 3 settings). The table gives the rank of
+    the first chunk matching the fact's locator (D-019), or "-" if it is not in the 25. A
+    rank above 5 is a miss at the final k = 5. Expansion and budget don't change ranks.
+
+    | # | question | target fact | keyword | vector | hybrid |
+    |---|---|---|---|---|---|
+    | 1 | What does the orange warning lamp signal? | M-AMBER | - | - | - |
+    | 2 | How quickly do buyers get their purchases now? | R-LEADTIME | - | - | - |
+    | 3 | When is the team returning to the lake? | N-NEXT | 4 | 1 | 1 |
+    | 4 | How much carbon came from purchased electricity? | R-EMISSIONS | - | 1 | **11** |
+    | 5 | How many people does the firm employ? | R-HEADCOUNT | - | 1 | **15** |
+    | 6 | Who runs the company? | R-CEO | 5 | 1 | 1 |
+    | 7 | Will shareholders get a payout this year? | R-DIVIDEND | 3 | 1 | 2 |
+    | 8 | How hot can the incoming water be? | M-MAXTEMP | 8 | 2 | 4 |
+    | 9 | How often should I swap the coarse pre-filter? | M-SEDIMENT | - | 1 | **16** |
+    | 10 | Who was on the survey crew? | N-TEAM | 5 | 1 | 2 |
+    | 11 | How big is the lake? | N-AREA | 1 | 1 | 1 |
+    | 12 | Did the engine on the boat break? | N-MOTOR | 2 | 2 | 2 |
+
+  - **Summary:** in the top 5, vector 10/12, hybrid 7/12, keyword 6/12. On the benchmark
+    the order is reversed (hybrid 72/75, vector 68/75). In 3 questions (4, 5, 9) hybrid
+    buried a vector rank-1 passage at rank 11, 15 and 16. In 3 more (7, 8, 10) hybrid ranked
+    the passage lower than vector but kept it in the top 5 (1 → 2, 2 → 4, 1 → 2). Question 8
+    is the reverse case: keyword misses (rank 8) and hybrid still finds it (rank 4).
+  - **Cause:** RRF rewards agreement over one strong vote. Each pool is 25 of only 59
+    chunks, so most chunks appear in both lists. A chunk in both lists at ranks up to 25
+    scores at least 2/85 ≈ 0.0235, more than a rank-1 vote from one list (1/61 ≈ 0.0164).
+    Keyword search rarely returns nothing: its terms are joined with OR and common words
+    are not filtered, so it adds stray matches.
+  - **Limits:** 12 questions written by the assistant after seeing the corpus; the second
+    batch of 8 (questions 5 to 12) was written after seeing question 4 fail, so the count
+    may be biased. They are not in the golden set and were not used for tuning. This is a
+    signal, not a measurement.
+  - **Why it waits:** Phase 4's rewrite step (4.7) writes a new search query when nothing
+    relevant is found, and relevance grading (4.2) filters stray chunks; both may recover
+    some of these losses.
+  - **Phase 7:** ablation of vector against hybrid (and full Self-RAG) on a paraphrase set
+    written in advance and reviewed by the owner (a benchmark change). Possible fixes (RRF
+    weights, a smaller keyword pool, filtering common words) are decided then. No code or
+    default was changed for this item.
 
 ## Rules for steps 6 and 7 (owner, set before results) and the outcome
 - Expansion is kept only if all-facts in context is higher than plain hybrid (67/75)
