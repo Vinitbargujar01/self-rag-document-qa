@@ -35,11 +35,13 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
   D-054:** batched flash-lite stays the IsREL default (D-052 rule); the D-022 judge test moves
   to Phase 7; 4.3 to 4.7 get two grouped live runs ({4.3, 4.4}, {4.5 to 4.7}); every Phase 4
   node uses flash-lite; 4.9 (web) dropped.
-- **Stage 4.3 (2026-11-28): offline code done, not committed** (D-055 live runs follow the D-049
-  groups; D-056 design). generate_from_context, prompt `generate-1`, answer rendered in code,
-  new per-pass field `not_covered`. 764 tests pass, ruff clean, spec OK. Dry run: cached 24,
-  to send 9 (U04, U06, T07 skip: 0 relevant). **Next:** the owner's OK on the staged list, then
-  on the live run (`--max-flash 9`), then the D-049 group report {4.1 to 4.3}.
+- **Stage 4.3 (2026-11-28): done.** Offline code `d4ede0e` (D-055 live runs follow the D-049
+  groups; D-056 design: generate_from_context, prompt `generate-1`, answer rendered in code,
+  new per-pass field `not_covered`). **Live run 2026-11-27 11:46 PT:** 9 of 9 flash-lite ok,
+  24 cached; source validity 28/28, 0 unknown tags; LLM calls median 3, max 3; no call on
+  U04, U06, T07. Never re-run it (`eval/results/phase4_3_demo.jsonl`).
+- **Group {4.1 to 4.3} report:** [learning/phase-4.md](learning/phase-4.md). **Next:** the
+  owner's answers to its 3 checkpoint questions and the group approval; then plan 4.4.
   Open for 4.7: T07 got 0 of 5 relevant, including both chunks that disprove its premise.
   Open: `doc_ids` filter in retrieve by 4.8; `build_retriever` to `app/retrieval/` before Phase 6.
 - *Phase 2 notes below.* Phase 2 was merged into `main` (`a4b3761`) before Phase 3 started.
