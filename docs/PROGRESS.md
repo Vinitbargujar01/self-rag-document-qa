@@ -10,11 +10,15 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
   [learning/phase-2.md](learning/phase-2.md)). About 173 Phase 2 requests (budget 220).
   Commits: `d994552` (D-041), `2d1e6f8` (D-043 skip a 503, D-042 fewer stop points); the
   scoring stage is not committed yet. 498 tests pass.
-- **Next:** (1) owner hand-checks 15 verdicts in `eval/results/baseline_handcheck.md`
-  (7 traps, TB01, A13, A17, U06, O04, C06, AMB01, F03; T02 has a null `premise_rejected`);
-  (2) agreement rate; (3) metric targets (D-040); (4) phase report (c) to (g), checkpoint
-  questions; (5) code review, owner approval, merge `--no-ff`. No more Gemini requests are
-  planned for Phase 2.
+- **2026-11-27:** owner hand-check done (15 verdicts): agreement 13/15 on verdict, 12/15 on
+  pass/fail (disagreements T02, T05, O04). Phase report (a) to (g), proposed targets and
+  the code review are in [learning/phase-2.md](learning/phase-2.md); uncommitted, with a
+  docs/decisions.md fix to D-042/D-043.
+- **2026-11-27: metric targets approved** (D-040, with the owner's changes; table in
+  [learning/phase-2.md](learning/phase-2.md)).
+- **Remaining for Phase 2:** (1) owner answers the 3 checkpoint questions; (2) commit the
+  docs, after the staged list is shown; (3) owner approves Phase 2; merge `--no-ff` into
+  main. No more Gemini requests are planned for Phase 2.
 - Live baseline commands: `HF_HUB_OFFLINE=1 SELFRAG_MAX_LLM_RETRIES=0
   SELFRAG_CIRCUIT_COOLDOWN_SECONDS=60 uv run --env-file .env python scripts/run_baseline.py
   --stage <generate|judge> --max-requests N` (D-043); a dry run first (D-042).
