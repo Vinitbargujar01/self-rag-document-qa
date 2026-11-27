@@ -85,3 +85,7 @@ One line per concept, added in the phase where it first appears.
 - **Parse rate:** the share of calls whose structured output could be read into the expected schema.
 - **Recall (of relevant chunks):** of the chunks that really are relevant, the share the grader kept.
 - **Tag escaping:** rewriting tag-like text inside a document (`</document>` becomes `&lt;/document>`) so it can't end or fake the tag around it.
+- **Structured statement:** one claim of an answer plus the chunk tags and exact quotes that back it.
+- **Rendering in code:** the program, not the model, builds the answer text and its citations from the structured output, so every citation can be checked.
+- **Unverified answer:** an answer produced before the support check (IsSUP) has passed it; it is never shown as verified (rule 3).
+- **Cache peek:** reading a cached LLM answer without sending a request, so a dry run knows the next prompt exactly.

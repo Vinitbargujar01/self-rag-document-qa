@@ -174,7 +174,7 @@ def main() -> int:
                 flash_reports.append(
                     run_demo(
                         demo_questions(list(golden.values())),
-                        graph=build_graph(deps),
+                        graph=build_graph(deps, last_node="is_relevant"),  # 4.2 graph
                         llm=flash,
                         retriever=retriever,
                         k=s.rerank_keep,

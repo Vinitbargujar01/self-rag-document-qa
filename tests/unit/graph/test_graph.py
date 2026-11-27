@@ -6,7 +6,15 @@ from __future__ import annotations
 from langgraph.graph.state import CompiledStateGraph
 
 from app.graph.build import GraphDeps, build_graph
-from app.graph.nodes import BatchRelevance, TagDecision, chat_answer, retrieve
+from app.graph.nodes import (
+    BatchRelevance,
+    GeneratedAnswer,
+    Source,
+    Statement,
+    TagDecision,
+    chat_answer,
+    retrieve,
+)
 from app.graph.state import initial_state
 from app.retrieval.naive import ChunkRecord
 from tests.conftest import FakeAnswerBackend
@@ -46,9 +54,14 @@ class DocList:
 
 def by_intent(table: dict[str, str]):
     """The fake analyzer: the intent comes from the question text. The fake IsREL grader
-    (4.2) says every chunk is relevant."""
+    (4.2) says every chunk is relevant; the fake generator (4.3) cites C1."""
 
     def respond(schema, messages):
+        if schema is GeneratedAnswer:
+            return schema(
+                statements=[Statement(text="Stub.", sources=[Source(tag="C1", quote="text")])],
+                not_covered=[],
+            )
         if schema is BatchRelevance:
             n = messages[-1][1].count("</document>")
             return schema(decisions=[TagDecision(tag=f"C{i}", is_relevant=True)
@@ -122,13 +135,15 @@ def test_overview_and_comparison_say_their_own_path_comes_in_4_8() -> None:
 # ------------------------------------------------------------------------------ graph
 
 
-def test_build_graph_compiles_the_4_2_nodes_with_a_conditional_edge(answer_llm) -> None:
+def test_build_graph_compiles_the_4_3_nodes_with_a_conditional_edge(answer_llm) -> None:
     app, _, _, _ = graph(answer_llm)
     assert isinstance(app, CompiledStateGraph)
     drawn = app.get_graph()
     assert set(drawn.nodes) == {"__start__", "analyze_query", "chat_answer", "retrieve",
-                                "is_relevant", "__end__"}  # fmt: skip
-    assert ("retrieve", "is_relevant") in {(e.source, e.target) for e in drawn.edges}
+                                "is_relevant", "generate_from_context", "__end__"}  # fmt: skip
+    edges = {(e.source, e.target) for e in drawn.edges}
+    assert {("retrieve", "is_relevant"), ("is_relevant", "generate_from_context"),
+            ("generate_from_context", "__end__")} <= edges  # fmt: skip
     conditional = {(e.source, e.target) for e in drawn.edges if e.conditional}
     assert conditional == {("analyze_query", "chat_answer"), ("analyze_query", "retrieve")}
 
@@ -149,8 +164,20 @@ def test_a_lookup_question_retrieves_with_the_users_question(answer_llm) -> None
     assert retriever.calls == [("u1", "c1", q, 5)] and docs.calls == []
     assert out["question"] == out["retrieval_query"] == q
     assert len(out["docs"]) == 5 and len(out["relevant_docs"]) == 5
-    assert out["llm_calls"] == 2  # analyze + one batched IsREL call
-    assert [e["node"] for e in out["trace"]] == ["analyze_query", "retrieve", "is_relevant"]
+    assert out["llm_calls"] == 3  # analyze + one batched IsREL call + one generate call
+    assert [e["node"] for e in out["trace"]] == ["analyze_query", "retrieve", "is_relevant",
+                                                 "generate_from_context"]  # fmt: skip
+    assert out["statements"][0].sources[0].chunk_id == "c1"
+    assert out["answer"] == "Stub. [a.pdf, p.2]"
+
+
+def test_the_4_2_graph_stops_after_is_relevant_and_never_generates(answer_llm) -> None:
+    app, backend, _, _ = graph(answer_llm, last_node="is_relevant")
+    out = app.invoke(initial_state("What is the notice period?", owner_id="u1",
+                                   collection_id="c1"))  # fmt: skip
+    assert "generate_from_context" not in set(app.get_graph().nodes)
+    assert [name for name, _ in backend.calls] == ["AnalyzeDecision", "BatchRelevance"]
+    assert out["llm_calls"] == 2 and out["trace"][-1]["node"] == "is_relevant"
 
 
 def test_the_4_1_graph_stops_after_retrieve_and_never_grades(answer_llm) -> None:
@@ -168,7 +195,8 @@ def test_per_chunk_mode_is_wired_from_the_deps(answer_llm) -> None:
         else schema(is_relevant=True))))  # fmt: skip
     deps = GraphDeps(llm=llm, retriever=FixedRetriever(["c1", "c2", "c3"]),
                      list_documents=DocList(), k=5, grading_mode="per_chunk")  # fmt: skip
-    out = build_graph(deps).invoke(initial_state("q?", owner_id="u1", collection_id="c1"))
+    app = build_graph(deps, last_node="is_relevant")
+    out = app.invoke(initial_state("q?", owner_id="u1", collection_id="c1"))
     assert [n for n, _ in backend.calls].count("ChunkRelevance") == 3 and out["llm_calls"] == 4
 
 
@@ -178,4 +206,4 @@ def test_one_compiled_graph_answers_many_questions(answer_llm) -> None:  # compi
     second = app.invoke(initial_state("Hello", owner_id="u1", collection_id="c1"))
     assert (first["intent"], second["intent"]) == ("overview", "chat")
     assert [e["node"] for e in second["trace"]] == ["analyze_query", "chat_answer"]  # fresh state
-    assert len(backend.calls) == 3  # analyze + IsREL for the overview, analyze for the chat
+    assert len(backend.calls) == 4  # analyze + IsREL + generate, then analyze for the chat

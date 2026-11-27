@@ -22,10 +22,11 @@ D009_FIELDS = {
     "doc_ids", "verified_statements", "rerank_scores", "confidence", "citations",
     "chat_history", "comparison_targets",
 }  # fmt: skip
+D056_FIELDS = {"not_covered"}  # 4.3: what the passages do not answer, per pass
 
 
 def test_state_has_the_spec_fields_and_the_d009_extras() -> None:
-    assert set(get_type_hints(GraphState)) == SPEC_FIELDS | D009_FIELDS
+    assert set(get_type_hints(GraphState)) == SPEC_FIELDS | D009_FIELDS | D056_FIELDS
 
 
 def test_every_state_field_is_optional() -> None:  # rule 14: state fields are optional
@@ -35,13 +36,13 @@ def test_every_state_field_is_optional() -> None:  # rule 14: state fields are o
 
 def test_every_field_is_either_per_pass_or_global() -> None:
     assert not set(PER_PASS_FIELDS) & set(GLOBAL_FIELDS)
-    assert set(PER_PASS_FIELDS) | set(GLOBAL_FIELDS) == SPEC_FIELDS | D009_FIELDS
+    assert set(PER_PASS_FIELDS) | set(GLOBAL_FIELDS) == SPEC_FIELDS | D009_FIELDS | D056_FIELDS
 
 
-def test_per_pass_fields_are_d010s() -> None:
+def test_per_pass_fields_are_d010s_plus_not_covered() -> None:  # D-010, D-056
     assert set(PER_PASS_FIELDS) == {
         "docs", "relevant_docs", "statements", "answer", "issup", "unsupported_claims",
-        "isuse", "use_reason", "rerank_scores",
+        "isuse", "use_reason", "rerank_scores", "not_covered",
     }  # fmt: skip
 
 

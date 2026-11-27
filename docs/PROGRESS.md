@@ -34,7 +34,12 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
   stopped at `failures_in_a_row`; judge-2 not started; Gemma in 4.2: 7 of 45. **4.2 closed by
   D-054:** batched flash-lite stays the IsREL default (D-052 rule); the D-022 judge test moves
   to Phase 7; 4.3 to 4.7 get two grouped live runs ({4.3, 4.4}, {4.5 to 4.7}); every Phase 4
-  node uses flash-lite; 4.9 (web) dropped. **Next:** plan stage 4.3 with the owner.
+  node uses flash-lite; 4.9 (web) dropped.
+- **Stage 4.3 (2026-11-28): offline code done, not committed** (D-055 live runs follow the D-049
+  groups; D-056 design). generate_from_context, prompt `generate-1`, answer rendered in code,
+  new per-pass field `not_covered`. 764 tests pass, ruff clean, spec OK. Dry run: cached 24,
+  to send 9 (U04, U06, T07 skip: 0 relevant). **Next:** the owner's OK on the staged list, then
+  on the live run (`--max-flash 9`), then the D-049 group report {4.1 to 4.3}.
   Open for 4.7: T07 got 0 of 5 relevant, including both chunks that disprove its premise.
   Open: `doc_ids` filter in retrieve by 4.8; `build_retriever` to `app/retrieval/` before Phase 6.
 - *Phase 2 notes below.* Phase 2 was merged into `main` (`a4b3761`) before Phase 3 started.

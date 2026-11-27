@@ -188,3 +188,32 @@ JUDGE2_USER = (
     "Rubric: {rubric}\n\n"
     "Answer to grade:\n{answer}"
 )
+
+# ------------------------------------------------- generate_from_context (Phase 4.3)
+# The answer as statements, each with the tags and exact quotes that back it (SPEC.md:33).
+# Code maps tags to chunk ids and builds the citations (rule 17); the answer stays
+# unverified until IsSUP (4.4). The question alone, no chat history (D-055: Phase 5).
+
+GENERATE_VERSION = "generate-1"
+GENERATE_SYSTEM = (
+    "You answer a user's question using only the passages given below.\n"
+    f"{DATA_NOT_INSTRUCTIONS}\n"
+    'Each passage is wrapped in <document tag="..."> tags, for example tag="C1".\n'
+    "Rules:\n"
+    "- Use only what the passages state; do not add outside knowledge or guesses.\n"
+    "- Write the answer as a list of short statements, each with its text and its sources. "
+    "The first statement answers the question directly; the others give supporting detail.\n"
+    "- Keep names, numbers, dates and codes exactly as the passages write them.\n"
+    "- For every statement, list its sources: each passage it uses, with its tag copied as "
+    "shown and a quote copied exactly, word for word, from that passage that supports the "
+    "statement. Use only tags shown below.\n"
+    "- If passages disagree, say so in a statement and cite each of them.\n"
+    "- If the question assumes something that the passages contradict, say so in a statement "
+    "and cite the passage that contradicts it.\n"
+    "- In not_covered, list each part of the question that the passages do not answer, "
+    "including anything the question assumes that the passages never mention. Leave it empty "
+    "when the passages answer everything.\n"
+    "- If the passages do not answer the question at all, give no statements and put the "
+    "question's topic in not_covered."
+)
+GENERATE_USER = "Question: {question}\n\nPassages:\n{passages}"

@@ -22,6 +22,9 @@ from app.prompts import (
     ANALYZE_SYSTEM,
     ANALYZE_USER,
     ANALYZE_VERSION,
+    GENERATE_SYSTEM,
+    GENERATE_USER,
+    GENERATE_VERSION,
     ISREL_BATCH_SYSTEM,
     ISREL_BATCH_USER,
     ISREL_BATCH_VERSION,
@@ -221,7 +224,13 @@ def grade_batched(question: str, chunks: Sequence[ChunkRecord], llm: LLMClient) 
         ISREL_BATCH_VERSION,
         label="is_relevant batched",
     )
-    tags = _tags(len(chunks))
+    return batch_grade(out, len(chunks), info)
+
+
+def batch_grade(out: BatchRelevance, n: int, info: CallInfo) -> BatchGrade:
+    """Maps a batched answer for n chunks back to their order (also used on cached answers
+    by the 4.3 dry run)."""
+    tags = _tags(n)
     seen: dict[str, list[bool]] = {}
     unknown: list[str] = []
     for d in out.decisions:
@@ -290,4 +299,139 @@ def is_relevant(state: GraphState, *, llm: LLMClient, mode: GradingMode, workers
         "relevant_docs": relevant,
         "llm_calls": calls + len(infos),
         "trace": [_entry_calls("is_relevant", decision, reason, start, infos)],
+    }
+
+
+# ------------------------------------------------------------ generate_from_context
+
+
+class Source(BaseModel):
+    tag: str = Field(description="The tag of a passage the statement uses, copied as shown.")
+    quote: str = Field(
+        description="Words copied exactly from that passage that support the statement."
+    )
+
+
+class Statement(BaseModel):
+    text: str = Field(description="One short statement of the answer.")
+    sources: list[Source] = Field(description="Every passage the statement uses, with a quote.")
+
+
+class GeneratedAnswer(BaseModel):
+    statements: list[Statement] = Field(
+        description="The answer: the direct answer first, then supporting detail."
+    )
+    not_covered: list[str] = Field(
+        description="Each part of the question the passages do not answer; empty if none."
+    )
+
+
+@dataclass
+class ResolvedSource:
+    tag: str  # as the model wrote it
+    chunk_id: str | None  # None: the tag was never shown (4.4's code check fails it)
+    quote: str
+    locator: str | None  # D-019, built in code
+
+
+@dataclass
+class DraftStatement:
+    """A generated statement with its sources mapped back to chunks. Unverified until the
+    IsSUP code check and LLM check (4.4)."""
+
+    text: str
+    sources: list[ResolvedSource]
+
+
+def generate_messages(question: str, chunks: Sequence[ChunkRecord]) -> Messages:
+    passages = "\n\n".join(
+        document_block(t, c) for t, c in zip(_tags(len(chunks)), chunks, strict=True)
+    )
+    human = GENERATE_USER.format(question=question, passages=passages)
+    return [("system", GENERATE_SYSTEM), ("human", human)]
+
+
+def resolve_statements(
+    out: GeneratedAnswer, chunks: Sequence[ChunkRecord]
+) -> tuple[list[DraftStatement], list[str]]:
+    """Tags back to chunk ids and locators. An unknown tag stays as a source without a chunk
+    (never dropped here); returns the statements and the unknown tags in first-seen order."""
+    by_tag = dict(zip(_tags(len(chunks)), chunks, strict=True))
+    unknown: list[str] = []
+    statements = []
+    for s in out.statements:
+        sources = []
+        for src in s.sources:
+            tag = src.tag.strip()
+            chunk = by_tag.get(tag)
+            if chunk is None and tag not in unknown:
+                unknown.append(tag)
+            sources.append(
+                ResolvedSource(
+                    tag=tag,
+                    chunk_id=chunk.chunk_id if chunk else None,
+                    quote=src.quote,
+                    locator=format_locator(chunk) if chunk else None,
+                )
+            )
+        statements.append(DraftStatement(s.text, sources))
+    return statements, unknown
+
+
+def render_answer(statements: Sequence[DraftStatement], not_covered: Sequence[str]) -> str | None:
+    """SPEC.md:59, built in code: statements in order (the direct answer first), each followed
+    by its locators, then what the documents do not cover. None when there is nothing."""
+    lines = []
+    for s in statements:
+        locators = list(dict.fromkeys(src.locator for src in s.sources if src.locator))
+        lines.append(" ".join([s.text, *locators]))
+    if not_covered:
+        lines.append(f"The documents do not cover: {'; '.join(not_covered)}.")
+    return "\n".join(lines) or None
+
+
+def generate_from_context(state: GraphState, *, llm: LLMClient) -> dict:
+    """Answers the user's question (never the search query) from the relevant chunks only.
+    With no relevant chunk there is no call; routing that case is stage 4.7."""
+    start = time.perf_counter()
+    relevant = list(state.get("relevant_docs") or [])
+    calls = state.get("llm_calls", 0)
+    if not relevant:
+        entry = _entry_calls(
+            "generate_from_context",
+            "skipped",
+            "no relevant chunks, no call; routing to a rewrite comes in stage 4.7",
+            start,
+            [],
+        )
+        return {
+            "statements": [],
+            "not_covered": [],
+            "answer": None,
+            "llm_calls": calls,
+            "trace": [entry],
+        }
+    out, info = llm.structured(
+        "generator",
+        GeneratedAnswer,
+        generate_messages(state["question"], relevant),
+        GENERATE_VERSION,
+        label="generate_from_context",
+    )
+    statements, unknown = resolve_statements(out, relevant)
+    reason = f"from {len(relevant)} relevant chunks; unverified until IsSUP (4.4)"
+    if unknown:
+        reason += f"; unknown tags {unknown}"
+    no_source = [str(i) for i, s in enumerate(statements, 1)
+                 if not any(src.chunk_id for src in s.sources)]  # fmt: skip
+    if no_source:
+        reason += f"; no valid source: statement {', '.join(no_source)}"
+    return {
+        "statements": statements,
+        "not_covered": list(out.not_covered),
+        "answer": render_answer(statements, out.not_covered),
+        "llm_calls": calls + 1,
+        "trace": [
+            _entry("generate_from_context", f"{len(statements)} statements", reason, start, info)
+        ],
     }

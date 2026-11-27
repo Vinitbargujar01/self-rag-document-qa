@@ -221,7 +221,7 @@ def demo(llm, tmp_path, facts=None, **kw):
     deps = GraphDeps(llm=llm, retriever=retriever, list_documents=DocList(), k=5)
     return run_demo(
         DEMO,
-        graph=build_graph(deps),
+        graph=build_graph(deps, last_node="is_relevant"),  # the 4.2 graph
         llm=llm,
         retriever=retriever,
         k=5,

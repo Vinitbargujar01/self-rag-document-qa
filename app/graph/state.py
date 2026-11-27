@@ -46,6 +46,7 @@ class GraphState(TypedDict, total=False):
     docs: list[Any]
     relevant_docs: list[Any]
     statements: list[Any]
+    not_covered: list[str]  # D-056: what the passages do not answer (4.3)
     answer: str | None
     issup: str | None
     unsupported_claims: list[str]
@@ -58,6 +59,7 @@ PASS_DEFAULTS: dict[str, Any] = {
     "docs": [],
     "relevant_docs": [],
     "statements": [],
+    "not_covered": [],
     "answer": None,
     "issup": None,
     "unsupported_claims": [],
