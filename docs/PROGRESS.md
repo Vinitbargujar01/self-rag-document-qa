@@ -4,6 +4,22 @@ Read [SPEC.md](SPEC.md) and this file at the start of every session. Decisions: 
 Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
 
 ## RESUME HERE
+- **Phase 2 status (2026-11-26 PT, end of day):** all 83 golden questions answered and judged;
+  scored offline with `scripts/run_baseline.py --stage score` (self-judged pass 69/83, hit@5
+  0.91, MRR 0.81, refusal accuracy 0.88, citation validity 1.00; table in
+  [learning/phase-2.md](learning/phase-2.md)). About 173 Phase 2 requests (budget 220).
+  Commits: `d994552` (D-041), `2d1e6f8` (D-043 skip a 503, D-042 fewer stop points); the
+  scoring stage is not committed yet. 498 tests pass.
+- **Next:** (1) owner hand-checks 15 verdicts in `eval/results/baseline_handcheck.md`
+  (7 traps, TB01, A13, A17, U06, O04, C06, AMB01, F03; T02 has a null `premise_rejected`);
+  (2) agreement rate; (3) metric targets (D-040); (4) phase report (c) to (g), checkpoint
+  questions; (5) code review, owner approval, merge `--no-ff`. No more Gemini requests are
+  planned for Phase 2.
+- Live baseline commands: `HF_HUB_OFFLINE=1 SELFRAG_MAX_LLM_RETRIES=0
+  SELFRAG_CIRCUIT_COOLDOWN_SECONDS=60 uv run --env-file .env python scripts/run_baseline.py
+  --stage <generate|judge> --max-requests N` (D-043); a dry run first (D-042).
+- *Older notes below (from 2026-11-26 morning) are kept as history; where they say "no live
+  results" or "477 tests", the lines above are current.*
 - **Phase 1 is merged into `main`** (merge commit `27b7413`, `--no-ff`, 2026-11-26; `main` was `8b92a78`). Branch commits: `e97747d` (WIP), `42a80b7` (permissions, CLAUDE.md), `bf95463` (complete except the report summary) (`git log --graph`). Not pushed.
 - State: all 5 documents ready (searchable). Summaries: 4 done, **report pending** (`sqlite documents`).
 - 2026-11-26, live (all retries 0; evidence: `usage.py --attempts`, `eval/results/diagnose_summary.json`):

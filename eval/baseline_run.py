@@ -44,13 +44,23 @@ from app.llm import (
 )
 from app.prompts import BASELINE_GEN_VERSION, JUDGE_VERSION
 from eval.judge import JudgeVerdict, judge_messages
-from eval.metrics import all_facts_covered, hit_at_k, reciprocal_rank
+from eval.metrics import (
+    all_facts_covered,
+    hit_at_k,
+    latency_summary,
+    question_passes,
+    reciprocal_rank,
+    refusal_scores,
+    unanswerable_judge_conflicts,
+    verdict_counts,
+)
 from eval.schema import Fact, GoldenQuestion
 
 ANSWERS_FILE = "baseline_answers.jsonl"
 JUDGED_FILE = "baseline_judged.jsonl"
 FAILURES_FILE = "baseline_failures.jsonl"
 RETRIEVAL_FILE = "baseline_retrieval.jsonl"
+SCORES_FILE = "baseline_scores.json"
 RETRIEVAL_DEPTH = 10  # ranks kept per question; hit@1/3/5 and MRR are read from them
 SUMMARY_FIELDS = ("summary_status", "summary_error", "summary_attempts", "summary_next_at")
 
@@ -425,6 +435,104 @@ def run_retrieval(
         "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), "utf-8"
     )
     return rows
+
+
+# ------------------------------------------------------------------ scoring (0 requests)
+
+
+def _mean(values: list[float]) -> float | None:
+    return sum(values) / len(values) if values else None
+
+
+def _group_scores(answers: list[dict], judged: dict, retrieval: dict) -> dict:
+    passes = []
+    for a in answers:
+        j = judged.get(a["id"])
+        passes.append(
+            question_passes(
+                a["type"],
+                a["not_found"],
+                j["verdict"] if j else None,
+                j["premise_rejected"] if j else None,
+            )
+        )
+    known = [p for p in passes if p is not None]
+    ret = [retrieval[a["id"]] for a in answers if a["id"] in retrieval]
+    cites = [c for a in answers for c in a["citations"]]
+    return {
+        "n": len(answers),
+        "judged": len(known),
+        "passed": sum(known),
+        "pass_rate": _mean([float(p) for p in known]),
+        "hit_at_5": _mean([float(r["hit_at_5"]) for r in ret]),
+        "mrr": _mean([float(r["reciprocal_rank"]) for r in ret]),
+        "refusal_accuracy": _mean([float(a["not_found"] == a["should_refuse"]) for a in answers]),
+        "citation_validity": _mean([float(c["in_context"] and c["quote_found"]) for c in cites]),
+        "citation_validity_n": len(cites),
+    }
+
+
+def score_baseline(answers: list[dict], judged: list[dict], retrieval: list[dict]) -> dict:
+    """The D-038 table by question type plus overall, from the three results files."""
+    by_judged = {r["id"]: r for r in judged}
+    by_retrieval = {r["id"]: r for r in retrieval}
+    types = list(dict.fromkeys(a["type"] for a in answers))
+    passed_but_missed = [
+        a["id"]
+        for a in answers
+        if a["should_refuse"]
+        and not a["not_found"]
+        and a["id"] in by_judged
+        and question_passes(
+            a["type"],
+            a["not_found"],
+            by_judged[a["id"]]["verdict"],
+            by_judged[a["id"]]["premise_rejected"],
+        )
+    ]
+    answer_ids = {a["id"] for a in answers}
+    return {
+        "by_type": {
+            t: _group_scores([a for a in answers if a["type"] == t], by_judged, by_retrieval)
+            for t in types
+        },
+        "overall": _group_scores(answers, by_judged, by_retrieval),
+        "refusal": refusal_scores((a["should_refuse"], a["not_found"]) for a in answers),
+        "latency": latency_summary([a["latency_ms"] for a in answers]),
+        "verdicts": verdict_counts(judged),
+        "unanswerable_judge_conflicts": unanswerable_judge_conflicts(judged),
+        "passed_but_missed_refusal": passed_but_missed,
+        "missing": {
+            "answers": sorted({r["id"] for r in judged} - answer_ids),
+            "judged": [a["id"] for a in answers if a["id"] not in by_judged],
+        },
+    }
+
+
+def format_scores(scores: dict) -> str:
+    """A Markdown table for the phase report."""
+
+    def cell(value: float | None) -> str:
+        return "n/a" if value is None else f"{value:.2f}"
+
+    lines = [
+        "| type | n | hit@5 | MRR | pass | refusal acc. | citation validity |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    rows = [*scores["by_type"].items(), ("overall", scores["overall"])]
+    for qtype, s in rows:
+        lines.append(
+            f"| {qtype} | {s['n']} | {cell(s['hit_at_5'])} | {cell(s['mrr'])} "
+            f"| {s['passed']}/{s['judged']} | {cell(s['refusal_accuracy'])} "
+            f"| {cell(s['citation_validity'])} ({s['citation_validity_n']}) |"
+        )
+    lat = scores["latency"]
+    lines.append("")
+    lines.append(
+        f"Latency p50 {cell(lat['p50'])} ms, p95 {cell(lat['p95'])} ms "
+        f"({lat['used']} used, {lat['left_out']} unknown left out)."
+    )
+    return "\n".join(lines)
 
 
 def retrieval_summary(rows: list[dict]) -> dict[str, dict]:
