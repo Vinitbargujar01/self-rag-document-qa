@@ -10,7 +10,7 @@ Prompts: one prompts module. Code: `app/`, tests: `tests/`, benchmark: `eval/`.
 
 ## Commands
 - Tests (offline, no API calls): `HF_HUB_OFFLINE=1 uv run pytest -q`
-- Lint: `uv run ruff check . && uv run ruff format --check .`
+- Lint: `uv run ruff check --no-cache . && uv run ruff format --check .`
 - Spec integrity: `uv run python scripts/check_spec.py`
 - Rebuild corpus: `uv run python scripts/build_corpus.py`
 - One-time model download (BGE-small, ~130 MB): `uv run python scripts/fetch_models.py`

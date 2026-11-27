@@ -155,7 +155,8 @@ Notes:
 $ env -u GOOGLE_API_KEY -u GEMINI_API_KEY HF_HUB_OFFLINE=1 uv run pytest -q
 498 passed, 2 deselected in 80.11s (0:01:20)
 $ uv run ruff check .
-All checks passed!
+All checks passed!   # only with the cache: on 2026-11-27 `ruff check --no-cache .` found
+                     # 3 import-order errors (I001), fixed on branch fix-lint-imports
 $ uv run ruff format --check .
 80 files already formatted
 $ uv run python scripts/check_spec.py
