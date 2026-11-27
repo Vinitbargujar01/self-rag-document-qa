@@ -33,6 +33,7 @@ from app.baseline import (
     build_messages,
     format_locator,
 )
+from app.config import Settings
 from app.llm import (
     LLMClient,
     Messages,
@@ -62,6 +63,19 @@ FAILURES_FILE = "baseline_failures.jsonl"
 RETRIEVAL_FILE = "baseline_retrieval.jsonl"
 SCORES_FILE = "baseline_scores.json"
 RETRIEVAL_DEPTH = 10  # ranks kept per question; hit@1/3/5 and MRR are read from them
+# The Phase 2 baseline is vector-only top-5 (D-037), whatever the Phase 3 defaults are.
+BASELINE_RETRIEVAL: dict = {
+    "retrieval_mode": "vector",
+    "neighbor_expansion": False,
+    "context_budget": False,
+    "reranker": "none",
+}
+
+
+def baseline_settings(settings: Settings) -> Settings:
+    return settings.model_copy(update=BASELINE_RETRIEVAL)
+
+
 SUMMARY_FIELDS = ("summary_status", "summary_error", "summary_attempts", "summary_next_at")
 
 

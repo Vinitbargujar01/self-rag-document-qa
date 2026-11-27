@@ -102,11 +102,20 @@ class Settings(BaseModel):
     summary_budget_reserve: int = 50  # automatic retries never use the last 50 daily requests
 
     # --- retrieval ---
+    # Defaults = the Phase 3 winner, hybrid_expand_budget (D-046). The Phase 2 baseline
+    # pins its own settings (eval/baseline_run.py BASELINE_RETRIEVAL).
+    retrieval_mode: Literal["vector", "keyword", "hybrid"] = "hybrid"
     hybrid_candidates: int = 25  # rerank pool (spec: 20 to 30)
     rerank_keep: int = 5  # spec: keep 4 to 6
     rrf_k: int = 60
-    reranker: Literal["cross_encoder", "none"] = "cross_encoder"
+    reranker: Literal["cross_encoder", "none"] = "none"  # tried and rejected (D-046)
+    reranker_device: str = "cpu"  # explicit, so timings repeat
+    reranker_max_tokens: int = 512  # bge-reranker-base window (D-003); longer pairs are cut
+    reranker_text: Literal["text", "embed_text"] = "text"  # body, or title + section + body
     reranker_model: str = "BAAI/bge-reranker-base"
+    neighbor_expansion: bool = True  # add chunk_index ± neighbor_window after the final 5
+    neighbor_window: int = 1
+    context_budget: bool = True  # trim the context to context_budget_tokens (BGE tokens)
     context_budget_tokens: int = 3000
 
     # --- Phase 2 baseline (D-037, D-039; owner-approved 2026-11-26) ---

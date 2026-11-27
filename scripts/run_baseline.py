@@ -38,6 +38,7 @@ from eval.baseline_run import (  # noqa: E402
     RETRIEVAL_FILE,
     SCORES_FILE,
     assert_storage_unchanged,
+    baseline_settings,
     format_plan,
     format_scores,
     read_rows,
@@ -65,7 +66,7 @@ def main() -> int:
     parser.add_argument("--collection", default="benchmark")
     args = parser.parse_args()
 
-    s = get_settings()
+    s = baseline_settings(get_settings())  # vector, no expansion, budget or reranker
     owner, storage = s.default_owner_id, s.storage_dir
     results = s.corpus_dir.parent / "results"
     questions = load_golden(s.golden_path)

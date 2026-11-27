@@ -4,6 +4,17 @@ Read [SPEC.md](SPEC.md) and this file at the start of every session. Decisions: 
 Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
 
 ## RESUME HERE
+- **Phase 3 (retrieval) on branch `phase-3-retrieval`, 2026-11-27:** steps 0 to 9 done,
+  nothing committed, not merged; 0 Gemini requests. Results table:
+  [learning/phase-3.md](learning/phase-3.md); decisions D-044 to D-046. Winner and new
+  defaults: **hybrid + neighbor expansion + 3000-token budget, no reranker** (hit@5 72/75,
+  MRR@5 0.8811, all-facts in context 70/75; baseline 68/75, 0.8087, 64/75). The reranker was
+  tried and rejected (model downloaded to `~/.cache/huggingface`, commit `2cfc18c9`). The
+  Phase 2 baseline pins its own settings and its prompt hash. 580 tests pass. **Next:** the
+  owner answers the 3 checkpoint questions in the phase report, reviews the staged list,
+  approves the commit, then approves the phase for a `--no-ff` merge into main. Open item for Phase 4: confidence
+  needs a signal other than rerank scores.
+- *Phase 2 notes below.* Phase 2 was merged into `main` (`a4b3761`) before Phase 3 started.
 - **Phase 2 status (2026-11-26 PT, end of day):** all 83 golden questions answered and judged;
   scored offline with `scripts/run_baseline.py --stage score` (self-judged pass 69/83, hit@5
   0.91, MRR 0.81, refusal accuracy 0.88, citation validity 1.00; table in

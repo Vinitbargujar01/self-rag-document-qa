@@ -72,12 +72,15 @@ def format_locator(chunk: ChunkRecord) -> str:
     return f"[{chunk.file_name}, § {' > '.join(chunk.section_path)}]"
 
 
+def format_document(chunk: ChunkRecord) -> str:
+    """One chunk exactly as the generator is sent it (also what the context budget counts)."""
+    head = f'<document id="{chunk.chunk_id}" source="{format_locator(chunk)}">'
+    return f"{head}\n{chunk.text}\n</document>"
+
+
 def build_messages(question: str, history: History, chunks: list[ChunkRecord]) -> Messages:
     turns = "\n".join(f"{role}: {content}" for role, content in history) or "(none)"
-    context = "\n\n".join(
-        f'<document id="{c.chunk_id}" source="{format_locator(c)}">\n{c.text}\n</document>'
-        for c in chunks
-    )
+    context = "\n\n".join(format_document(c) for c in chunks)
     human = BASELINE_GEN_USER.format(history=turns, question=question, context=context)
     return [("system", BASELINE_GEN_SYSTEM), ("human", human)]
 
