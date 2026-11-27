@@ -4,6 +4,7 @@ Read [SPEC.md](SPEC.md) and this file at the start of every session. Decisions: 
 Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
 
 ## RESUME HERE
+- **Open item for the Phase 4 plan and Phase 7 (2026-11-27):** hybrid retrieval can bury a passage that only vector search finds, on paraphrased questions (in the top 5: vector 10/12, hybrid 7/12 on 12 hand-written probes). Details, table and limits: "Open items" in [learning/phase-3.md](learning/phase-3.md). No code or default changed.
 - **Phase 3 (retrieval) on branch `phase-3-retrieval`, 2026-11-27:** steps 0 to 9 done,
   nothing committed, not merged; 0 Gemini requests. Results table:
   [learning/phase-3.md](learning/phase-3.md); decisions D-044 to D-046. Winner and new
