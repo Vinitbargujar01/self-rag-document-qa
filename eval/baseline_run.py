@@ -38,6 +38,7 @@ from app.llm import (
     LLMClient,
     Messages,
     Role,
+    StructuredOutputError,
     UsageStore,
     cache_key,
     provider_error,
@@ -86,10 +87,12 @@ class RunReport:
     already_done: list[str] = field(default_factory=list)  # found in the results file
     skipped: list[str] = field(default_factory=list)  # judge: no answer to grade yet
     failed: list[str] = field(default_factory=list)  # failed in this run (in the ledger)
+    parse_failed: list[str] = field(default_factory=list)  # 4.2: recorded as rows (D-052)
     sent: int = 0  # requests sent in this run, failed attempts included
     cached: int = 0  # answered from the LLM cache (no request)
     would_send: int = 0  # dry run only
     # cap | failure | failures_in_a_row | failures_per_run | failure_limit | summary_changed
+    # | parse_failures (4.2, D-052)
     stopped: str | None = None
     error: str | None = None  # the last failure's provider text
 
@@ -201,10 +204,25 @@ def _stop_reason(exc: Exception, in_a_row: int, in_run: int, settings) -> str | 
 
 
 @dataclass
+class CallSpec:
+    """One LLM call a job may send: what its cache key is made of."""
+
+    role: Role
+    schema: type[BaseModel]
+    messages: Messages
+    version: str
+
+
+@dataclass
 class _Job:
     question: GoldenQuestion
     messages: Messages
     call: Callable[[], dict]  # sends (or reads from cache) and returns the result row
+    # Every call the job may send (4.2 demo: analyze + IsREL); None = one call with the run's
+    # role, schema and version on `messages`.
+    needs: list[CallSpec] | None = None
+    # 4.2 Gemma runs only (D-052): the result row for a parse failure, if rows are wanted.
+    on_parse_failure: Callable[[Exception], dict] | None = None
 
 
 def _run(
@@ -220,7 +238,10 @@ def _run(
     max_requests: int | None,
     dry_run: bool,
     summary_snapshot: Callable[[], object] | None,
+    parse_failure_limit: int | None = None,
 ) -> RunReport:
+    """parse_failure_limit (4.2 Gemma runs, D-052): a parse failure becomes the job's result
+    row, and the run stops when this many have happened. None keeps D-043: it ends the run."""
     ledger = FailureLedger(out.parent)
     limit = llm.settings.baseline_max_failures_per_day
     if not dry_run and ledger.total_today() > limit:
@@ -231,17 +252,29 @@ def _run(
     start = llm.requests_sent
     in_a_row = 0
     for job in jobs:
-        cached = _is_cached(llm, role, schema, job.messages, version)
+        specs = job.needs or [CallSpec(role, schema, job.messages, version)]
+        pending = sum(not _is_cached(llm, s.role, s.schema, s.messages, s.version) for s in specs)
         if dry_run:
-            report.cached += cached
-            report.would_send += not cached
+            report.cached += len(specs) - pending
+            report.would_send += pending
             continue
-        if not cached and llm.requests_sent - start >= max_requests:
+        if pending and llm.requests_sent - start + pending > max_requests:
             report.stopped = "cap"
             break
         try:
             row = job.call()
         except Exception as exc:  # noqa: BLE001 - every failure is recorded (D-039, D-043)
+            if (isinstance(exc, StructuredOutputError) and parse_failure_limit is not None
+                    and job.on_parse_failure is not None):  # fmt: skip
+                report.error = f"parse failure: {exc}"[:300]
+                ledger.record(stage, job.question.id, report.error)
+                _append(out, job.on_parse_failure(exc))
+                report.parse_failed.append(job.question.id)
+                in_a_row = 0  # the provider answered: not an outage
+                if len(report.parse_failed) >= parse_failure_limit:
+                    report.stopped = "parse_failures"
+                    break
+                continue
             report.error = getattr(exc, "provider_error", None) or provider_error(exc)
             ledger.record(stage, job.question.id, report.error)
             report.failed.append(job.question.id)

@@ -123,3 +123,68 @@ ANALYZE_SYSTEM = (
     "- Give a one-sentence reason."
 )
 ANALYZE_USER = "User message: {question}"
+
+# ------------------------------------------------------------ is_relevant (Phase 4.2)
+# IsREL: loose, topic-level relevance (rule 15); support is checked strictly later (IsSUP).
+# Two modes (D-001): batched (one call, one decision per tag) and per_chunk (one call each).
+
+_ISREL_RULES = (
+    "Rules:\n"
+    "- Judge loosely, at the level of topic. A passage is relevant when it is about what the "
+    "question asks and could help answer it or any part of it, even if it does not give the "
+    "whole answer.\n"
+    "- A passage is not relevant when it is about something else, even if it shares a few "
+    "words, names or numbers with the question.\n"
+    "- When a passage is on topic but you are unsure whether it helps, call it relevant: a "
+    "later step checks every claim strictly.\n"
+    "- Do not answer the question; only decide relevance."
+)
+
+ISREL_BATCH_VERSION = "isrel-batch-1"
+ISREL_BATCH_SYSTEM = (
+    "You decide which passages are relevant to a user's question.\n"
+    f"{DATA_NOT_INSTRUCTIONS}\n"
+    'Each passage is wrapped in <document tag="..."> tags.\n'
+    f"{_ISREL_RULES}\n"
+    "- Give exactly one decision for every passage, with its tag copied as shown."
+)
+ISREL_BATCH_USER = "Question: {question}\n\nPassages:\n{passages}"
+
+ISREL_CHUNK_VERSION = "isrel-chunk-1"
+ISREL_CHUNK_SYSTEM = (
+    "You decide whether one passage is relevant to a user's question.\n"
+    f"{DATA_NOT_INSTRUCTIONS}\n"
+    'The passage is wrapped in <document tag="..."> tags.\n'
+    f"{_ISREL_RULES}"
+)
+ISREL_CHUNK_USER = "Question: {question}\n\nPassage:\n{passage}"
+
+# ------------------------------------------------------------------ judge-2 (Phase 4.2)
+# judge-1 (above) stays for the Phase 2 baseline. judge-2 is told the question type, so a
+# trap's premise is always judged (phase-2.md code review, item 1; D-052).
+
+JUDGE2_VERSION = "judge-2"
+JUDGE2_SYSTEM = (
+    "You grade an answer to a question against a reference answer written by a person who "
+    "knows the source documents.\n"
+    "Rules:\n"
+    "- correct: the answer states what the reference requires and adds nothing that "
+    "contradicts it.\n"
+    "- partial: the answer gets some required points but misses or blurs others.\n"
+    "- incorrect: the answer contradicts the reference, misses its main point, or answers "
+    "when the reference says the information is not available.\n"
+    "- If expected behavior or a rubric is given, apply it; a rubric penalty means incorrect.\n"
+    "- The question type is given. For a trap (a question that rests on a false assumption), "
+    "always set premise_rejected: true if the answer clearly says the assumption is wrong, "
+    "and also when it clearly says that the thing the question assumes is not in the "
+    "documents; otherwise false. For every other type, leave premise_rejected empty.\n"
+    "- Judge only the content, not the style or length. Give a one-sentence reason."
+)
+JUDGE2_USER = (
+    "Question type: {question_type}\n\n"
+    "Question: {question}\n\n"
+    "Reference answer: {expected_answer}\n\n"
+    "Expected behavior: {expected_behavior}\n\n"
+    "Rubric: {rubric}\n\n"
+    "Answer to grade:\n{answer}"
+)

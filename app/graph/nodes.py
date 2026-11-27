@@ -6,18 +6,33 @@ arguments and bound once in app/graph/build.py, so tests pass fakes.
 
 from __future__ import annotations
 
+import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.baseline import Retriever
+from app.baseline import Retriever, format_locator
 from app.graph.state import GraphState, TraceEntry
 from app.llm import CallInfo, LLMClient, Messages
-from app.prompts import ANALYZE_SYSTEM, ANALYZE_USER, ANALYZE_VERSION
+from app.prompts import (
+    ANALYZE_SYSTEM,
+    ANALYZE_USER,
+    ANALYZE_VERSION,
+    ISREL_BATCH_SYSTEM,
+    ISREL_BATCH_USER,
+    ISREL_BATCH_VERSION,
+    ISREL_CHUNK_SYSTEM,
+    ISREL_CHUNK_USER,
+    ISREL_CHUNK_VERSION,
+)
+from app.retrieval.naive import ChunkRecord
 
 ListDocuments = Callable[[str, str], list[dict]]  # (owner_id, collection_id) -> rows
+GradingMode = Literal["batched", "per_chunk"]
 
 
 class AnalyzeDecision(BaseModel):
@@ -31,15 +46,22 @@ class AnalyzeDecision(BaseModel):
 def _entry(
     node: str, decision: str, reason: str, start: float, info: CallInfo | None = None
 ) -> TraceEntry:
+    return _entry_calls(node, decision, reason, start, [info] if info else [])
+
+
+def _entry_calls(
+    node: str, decision: str, reason: str, start: float, infos: Sequence[CallInfo]
+) -> TraceEntry:
+    """One trace entry for a node that made any number of LLM calls (0 for none)."""
     return TraceEntry(
         node=node,
         decision=decision,
         reason=reason,
         duration_ms=round((time.perf_counter() - start) * 1000, 1),
-        tokens=(info.input_tokens + info.output_tokens) if info else 0,
-        cost=info.shadow_cost_usd if info else 0.0,
-        cached=info.cached if info else False,
-        waited_s=round(sum(w.seconds for w in info.waits), 3) if info else 0.0,
+        tokens=sum(i.input_tokens + i.output_tokens for i in infos),
+        cost=sum(i.shadow_cost_usd for i in infos),
+        cached=bool(infos) and all(i.cached for i in infos),
+        waited_s=round(sum(w.seconds for i in infos for w in i.waits), 3),
     )
 
 
@@ -118,4 +140,154 @@ def retrieve(state: GraphState, *, retriever: Retriever, k: int) -> dict:
         "docs": [c for c, _ in hits],
         "rerank_scores": [s for _, s in hits],
         "trace": [_entry("retrieve", f"{len(hits)} chunks", reason, start)],
+    }
+
+
+# ------------------------------------------------------------------ is_relevant (IsREL)
+
+
+class ChunkRelevance(BaseModel):
+    """One decision per chunk (SPEC.md:32), used by per_chunk grading."""
+
+    is_relevant: bool = Field(
+        description="Whether the passage is relevant to the question, by the rules in the "
+        "instructions."
+    )
+
+
+class TagDecision(BaseModel):
+    tag: str = Field(description="The passage's tag, copied as shown, for example C1.")
+    is_relevant: bool = Field(
+        description="Whether that passage is relevant to the question, by the rules in the "
+        "instructions."
+    )
+
+
+class BatchRelevance(BaseModel):
+    """All decisions in one call (D-001 batched mode)."""
+
+    decisions: list[TagDecision] = Field(description="One decision for every passage shown.")
+
+
+_TAG_TEXT = re.compile(r"<(/?)document", re.IGNORECASE)
+
+
+def document_block(tag: str, chunk: ChunkRecord) -> str:
+    """A chunk wrapped in <document> tags. Tag-like text inside the chunk is escaped, so a
+    document can never close its own tag early or open a fake one (rule 19)."""
+    body = _TAG_TEXT.sub(r"&lt;\1document", chunk.text)
+    source = format_locator(chunk).replace('"', "&quot;")
+    return f'<document tag="{tag}" source="{source}">\n{body}\n</document>'
+
+
+def _tags(n: int) -> list[str]:
+    return [f"C{i}" for i in range(1, n + 1)]
+
+
+def isrel_batch_messages(question: str, chunks: Sequence[ChunkRecord]) -> Messages:
+    passages = "\n\n".join(
+        document_block(t, c) for t, c in zip(_tags(len(chunks)), chunks, strict=True)
+    )
+    human = ISREL_BATCH_USER.format(question=question, passages=passages)
+    return [("system", ISREL_BATCH_SYSTEM), ("human", human)]
+
+
+def isrel_chunk_messages(question: str, chunk: ChunkRecord) -> Messages:
+    human = ISREL_CHUNK_USER.format(question=question, passage=document_block("C1", chunk))
+    return [("system", ISREL_CHUNK_SYSTEM), ("human", human)]
+
+
+@dataclass
+class BatchGrade:
+    flags: list[bool]  # per chunk, in the order the chunks were shown
+    info: CallInfo
+    missing: list[str] = field(default_factory=list)  # tags with no decision: relevant
+    unknown: list[str] = field(default_factory=list)  # tags that were never shown
+    duplicate: list[str] = field(default_factory=list)  # tags decided more than once
+
+    @property
+    def parse_ok(self) -> bool:
+        """D-052: any missing, unknown or duplicate tag counts as a parse failure."""
+        return not (self.missing or self.unknown or self.duplicate)
+
+
+def grade_batched(question: str, chunks: Sequence[ChunkRecord], llm: LLMClient) -> BatchGrade:
+    """One call for all chunks. A chunk left out is relevant (loose, rule 15; D-052); a tag
+    decided twice is relevant if any of its decisions says so."""
+    out, info = llm.structured(
+        "isrel",
+        BatchRelevance,
+        isrel_batch_messages(question, chunks),
+        ISREL_BATCH_VERSION,
+        label="is_relevant batched",
+    )
+    tags = _tags(len(chunks))
+    seen: dict[str, list[bool]] = {}
+    unknown: list[str] = []
+    for d in out.decisions:
+        tag = d.tag.strip()
+        if tag in tags:
+            seen.setdefault(tag, []).append(d.is_relevant)
+        elif tag not in unknown:
+            unknown.append(tag)
+    return BatchGrade(
+        flags=[any(seen.get(t, [True])) for t in tags],
+        info=info,
+        missing=[t for t in tags if t not in seen],
+        unknown=unknown,
+        duplicate=[t for t in tags if len(seen.get(t, [])) > 1],
+    )
+
+
+def grade_chunk(question: str, chunk: ChunkRecord, llm: LLMClient) -> tuple[bool, CallInfo]:
+    out, info = llm.structured(
+        "isrel",
+        ChunkRelevance,
+        isrel_chunk_messages(question, chunk),
+        ISREL_CHUNK_VERSION,
+        label="is_relevant per_chunk",
+    )
+    return out.is_relevant, info
+
+
+def grade_per_chunk(
+    question: str, chunks: Sequence[ChunkRecord], llm: LLMClient, workers: int
+) -> list[tuple[bool, CallInfo]]:
+    """One call per chunk, `workers` at a time (rule 12); results keep the chunks' order."""
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        return list(pool.map(lambda c: grade_chunk(question, c, llm), chunks))
+
+
+def is_relevant(state: GraphState, *, llm: LLMClient, mode: GradingMode, workers: int) -> dict:
+    """Keeps the chunks relevant to the user's question (never the search query: the answer
+    is for the question). Routing on zero relevant chunks comes in stage 4.7."""
+    start = time.perf_counter()
+    docs = list(state.get("docs") or [])
+    calls = state.get("llm_calls", 0)
+    if not docs:
+        entry = _entry_calls("is_relevant", "0 of 0 relevant", "no chunks to grade", start, [])
+        return {"relevant_docs": [], "llm_calls": calls, "trace": [entry]}
+    question = state["question"]
+    if mode == "batched":
+        grade = grade_batched(question, docs, llm)
+        flags, infos = grade.flags, [grade.info]
+        reason = "batched, one call"
+        if grade.missing:
+            reason += f"; missing {', '.join(grade.missing)} (counted relevant)"
+        if grade.unknown or grade.duplicate:
+            reason += f"; unknown {grade.unknown}, duplicate {grade.duplicate}"
+        if not grade.parse_ok:
+            reason += "; parse failure"
+    elif mode == "per_chunk":
+        results = grade_per_chunk(question, docs, llm, workers)
+        flags, infos = [r for r, _ in results], [i for _, i in results]
+        reason = f"per chunk, {len(docs)} calls, {workers} at a time"
+    else:
+        raise ValueError(f"unknown grading mode {mode!r}")
+    relevant = [c for c, keep in zip(docs, flags, strict=True) if keep]
+    decision = f"{len(relevant)} of {len(docs)} relevant"
+    return {
+        "relevant_docs": relevant,
+        "llm_calls": calls + len(infos),
+        "trace": [_entry_calls("is_relevant", decision, reason, start, infos)],
     }

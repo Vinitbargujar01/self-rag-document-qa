@@ -114,7 +114,7 @@ def main() -> int:
                 reports.append(
                     run_demo(
                         demo_questions(load_golden(s.golden_path)),
-                        graph=build_graph(deps),
+                        graph=build_graph(deps, last_node="retrieve"),  # the 4.1 graph
                         llm=llm,
                         owner_id=owner,
                         collection_id=cid,

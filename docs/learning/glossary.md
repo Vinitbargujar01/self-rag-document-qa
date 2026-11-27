@@ -79,3 +79,9 @@ One line per concept, added in the phase where it first appears.
 - **Per-pass vs global field:** per-pass fields belong to one retrieval pass and are cleared before a rewrite; global fields live for the whole question.
 - **Grader case:** a labeled example (input plus the expected decision) used to measure one grader's accuracy.
 - **Trace entry:** one record per node run: node, decision, reason, time, tokens and cost, shown to the user.
+- **List-wise (batched) grading:** one LLM call judges a whole list of chunks and returns one decision per chunk.
+- **Per-chunk grading:** one LLM call per chunk; the calls can run side by side.
+- **Thread pool:** a fixed number of worker threads that run tasks side by side; here it runs per-chunk grading calls, 2 at a time.
+- **Parse rate:** the share of calls whose structured output could be read into the expected schema.
+- **Recall (of relevant chunks):** of the chunks that really are relevant, the share the grader kept.
+- **Tag escaping:** rewriting tag-like text inside a document (`</document>` becomes `&lt;/document>`) so it can't end or fake the tag around it.

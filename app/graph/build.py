@@ -1,19 +1,28 @@
 """The Self-RAG graph, compiled once per set of dependencies (SPEC.md:63).
 
-Stage 4.1: START -> analyze_query -> (chat_answer | retrieve) -> END. Later stages add
-grading, generation and the checks after retrieve.
+Stage 4.2: START -> analyze_query -> (chat_answer | retrieve -> is_relevant) -> END. Later
+stages add generation and the checks after is_relevant. `last_node="retrieve"` builds the 4.1
+graph, which the finished 4.1 demo script keeps using (no IsREL call, D-052).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import partial
+from typing import Literal
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
 from app.baseline import Retriever
-from app.graph.nodes import ListDocuments, analyze_query, chat_answer, retrieve
+from app.graph.nodes import (
+    GradingMode,
+    ListDocuments,
+    analyze_query,
+    chat_answer,
+    is_relevant,
+    retrieve,
+)
 from app.graph.routing import route_after_analyze
 from app.graph.state import GraphState
 from app.llm import LLMClient
@@ -25,9 +34,13 @@ class GraphDeps:
     retriever: Retriever
     list_documents: ListDocuments
     k: int  # chunks kept per search (settings.rerank_keep)
+    grading_mode: GradingMode = "batched"  # settings.grading_mode (D-001)
+    grading_workers: int = 2  # settings.max_llm_concurrency (rule 12)
 
 
-def build_graph(deps: GraphDeps) -> CompiledStateGraph:
+def build_graph(
+    deps: GraphDeps, last_node: Literal["retrieve", "is_relevant"] = "is_relevant"
+) -> CompiledStateGraph:
     g = StateGraph(GraphState)
     g.add_node("analyze_query", partial(analyze_query, llm=deps.llm))
     g.add_node("chat_answer", partial(chat_answer, list_documents=deps.list_documents))
@@ -37,5 +50,13 @@ def build_graph(deps: GraphDeps) -> CompiledStateGraph:
         "analyze_query", route_after_analyze, {"chat": "chat_answer", "retrieve": "retrieve"}
     )
     g.add_edge("chat_answer", END)
-    g.add_edge("retrieve", END)
+    if last_node == "retrieve":
+        g.add_edge("retrieve", END)
+        return g.compile()
+    g.add_node(
+        "is_relevant",
+        partial(is_relevant, llm=deps.llm, mode=deps.grading_mode, workers=deps.grading_workers),
+    )
+    g.add_edge("retrieve", "is_relevant")
+    g.add_edge("is_relevant", END)
     return g.compile()

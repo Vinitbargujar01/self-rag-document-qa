@@ -50,7 +50,8 @@ def cases(llm, tmp_path, **kw):
 
 def demo(llm, tmp_path, **kw):
     deps = GraphDeps(llm=llm, retriever=FixedRetriever(["c1", "c2"]), list_documents=DocList(), k=5)
-    return run_demo(DEMO, graph=build_graph(deps), llm=llm, owner_id="u1", collection_id="c1",
+    app = build_graph(deps, last_node="retrieve")  # the 4.1 graph
+    return run_demo(DEMO, graph=app, llm=llm, owner_id="u1", collection_id="c1",
                     results_dir=tmp_path, **kw)  # fmt: skip
 
 

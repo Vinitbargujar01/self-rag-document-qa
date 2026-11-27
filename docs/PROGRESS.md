@@ -15,11 +15,22 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
   confidence needs a signal other than rerank scores.
 - **Next: Phase 4 (Self-RAG graph)**, branch `phase-4-graph` (created 2026-11-27 from
   `fcf8bce`). Step 0 done (0a, 0b, 0c, 0d); committed `a618b5c`.
-- **Stage 4.1 (2026-11-27): offline code done, not committed; 0 requests.** State,
-  analyze_query, chat from the database, compiled graph, routing (D-051, proposed). 28 grader
-  cases in `tests/graders/analyze_query.jsonl` (prompt `analyze-2`) await the owner's review;
-  dry run of `scripts/demo_analyze.py`: 40 to send (maximum 40, owner-approved). **Next:**
-  owner reviews the cases and D-051, then OKs the live run (at most 40 flash-lite requests).
+- **Stage 4.1 (2026-11-27): done.** Offline code committed as `d14d01b` (state,
+  analyze_query, chat from the database, compiled graph, routing; D-051 owner-approved; prompt
+  `analyze-2`; 28 grader cases in `tests/graders/analyze_query.jsonl`). **Live run 2026-11-27
+  06:28 to 06:31 PT:** 40/40 flash-lite requests ok, 0 failures, 0 cache hits (`usage.py
+  --attempts`); grader cases 28/28 correct, document questions labelled chat 0; demo 12/12
+  intents correct, LLM calls per question median 1, max 1. Results in
+  `eval/results/phase4_1_cases.jsonl` and `phase4_1_demo.jsonl` (ignored). Never re-run it.
+  The D-049 group report for {4.1 to 4.3} comes after 4.3.
+- **Stage 4.2 (2026-11-27): offline code built; 0 requests sent; live run not started.**
+  is_relevant (batched and per_chunk), the D-023 experiment, the D-022 judge test, judge-2;
+  D-052 final (design, adoption rules, borderline pairs IR04, IR07, IR12). 723 tests pass. The
+  25 IsREL labels in `tests/graders/is_relevant.jsonl` are accepted as is by the owner
+  (written and re-checked by Claude Code, not hand-labelled). Dry run of
+  `scripts/demo_isrel.py`: flash-lite 18 to send (12 cached), Gemma 45. **Next:** the owner's
+  OK for the live run (at most 30 flash-lite and 45 Gemma requests); the numbers without
+  IR04, IR07 and IR12 are computed offline from the result rows afterwards.
   Open: `doc_ids` filter in retrieve by 4.8; `build_retriever` to `app/retrieval/` before Phase 6.
 - *Phase 2 notes below.* Phase 2 was merged into `main` (`a4b3761`) before Phase 3 started.
 - **Phase 2 status (2026-11-26 PT, end of day):** all 83 golden questions answered and judged;

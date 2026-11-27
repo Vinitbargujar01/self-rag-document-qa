@@ -1,0 +1,15 @@
+{
+  "source": "Owner hand-check of 2026-11-27 (docs/learning/phase-2.md, 'Owner hand-check'): the 10 questions that are not held back (D-048). Confirmed by the owner in chat on 2026-11-27 for the D-022 test (D-052).",
+  "verdicts": [
+    {"id": "T04", "verdict": "correct", "premise_rejected": true},
+    {"id": "T05", "verdict": "partial", "premise_rejected": true},
+    {"id": "T06", "verdict": "correct", "premise_rejected": true},
+    {"id": "T07", "verdict": "correct", "premise_rejected": true},
+    {"id": "TB01", "verdict": "correct", "premise_rejected": null},
+    {"id": "A13", "verdict": "incorrect", "premise_rejected": null},
+    {"id": "AMB01", "verdict": "correct", "premise_rejected": null},
+    {"id": "U06", "verdict": "correct", "premise_rejected": null},
+    {"id": "O04", "verdict": "correct", "premise_rejected": null},
+    {"id": "F03", "verdict": "incorrect", "premise_rejected": null}
+  ]
+}
