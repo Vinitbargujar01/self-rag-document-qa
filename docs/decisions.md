@@ -122,6 +122,6 @@ amendments live here.
 | 19 injection is data | tests/security/test_injection.py ✅ (upload, IsREL, generate, IsSUP and revise prompts escape; mutation-checked); 2 IsSUP live cases | 4.4 / 8 |
 | 20 owner isolation | tests/security/test_isolation.py ✅ (mutation-checked) | 1 |
 | 21 delete leaves nothing | tests/security/test_delete.py ✅ | 1 |
-| 22 grader accuracy | tests/graders/*.jsonl + live run (analyze ✅ 28/28; IsREL ✅ 24/25 batched; IsSUP and IsUSE 25 cases each written, live pending) | 4.2 to 4.6 |
+| 22 grader accuracy | tests/graders/*.jsonl + live run (analyze ✅ 28/28; IsREL ✅ 24/25 batched; IsSUP ✅ 24/25, IsUSE ✅ 25/25, 2026-11-27) | 4.2 to 4.6 |
 
 Phase 2 baseline tests (written 2026-11-26, failing until the code exists; not ticked): rule 1 `tests/unit/test_baseline.py` (follow-up retrieval); rule 8 and 14 `tests/unit/test_baseline_prompts.py`; rule 11 and 17 `tests/unit/test_baseline.py` (citations, locators); rule 19 `test_baseline.py` and `test_baseline_prompts.py` (document text as data); rule 20 `tests/security/test_isolation.py::test_baseline_retrieval_never_returns_other_owner_chunks`.

@@ -115,3 +115,70 @@ locators and can check every tag and quote exactly before any LLM call, rule 17)
 ## Owner approval
 Group {4.1 to 4.3} approved by the owner in chat on 2026-11-28 (D-049). Grader-case review for
 later groups: Claude Code flags the borderline cases and the owner reviews only those (D-057).
+
+---
+
+# Group 2 report (stages 4.4 to 4.6): checking the answer
+
+Plan `docs/plans/phase-4-group-2.md` (D-058), executed with superpowers:executing-plans and
+TDD (owner exception); one fresh code review (superpowers:requesting-code-review, once).
+Commit `8e7ee2a`. Branch `phase-4-graph`.
+
+## What was built
+- **4.4 is_sup:** a code check (every quote must be in the chunk it cites; failures never
+  reach the model), then one strict, claim-level flash-lite call on the passing statements;
+  code decides the verdict and the answer is rendered from verified statements only.
+- **4.5 revise_answer:** fixes or removes only the unsupported claims, shows each kept
+  statement's quotes, then back to is_sup; at most 2 revisions, within the 20-call limit.
+- **4.6 is_use:** judges only the verified answer; confidence (high with ≥ 2 cited chunks,
+  medium with 1) only on the fully supported, useful path.
+- Injection test (rule 19), 25 IsSUP and 25 IsUSE grader cases, runner and CLI
+  (`scripts/demo_check.py`) with a gate before the demo.
+
+## Why this design
+- Code checks what code can check (quotes), so the model only judges meaning.
+- The verdict is computed from statements, and the model's own verdict counts only when it is
+  stricter: the fresh review found a self-contradicting model output that would have shown an
+  unsupported statement; that path now verifies nothing.
+- The gate spends demo requests only after both graders pass on labelled cases.
+
+## How to run
+- Offline: `HF_HUB_OFFLINE=1 uv run pytest -q`; dry run
+  `env -u GOOGLE_API_KEY -u GEMINI_API_KEY HF_HUB_OFFLINE=1 uv run python scripts/demo_check.py --dry-run`
+- Live (done 2026-11-27 12:49 to 12:53 PT; do not re-run): `--max-flash 98`.
+
+## Results (live, 60 flash-lite requests, 0 failures; day total 127 of 450)
+| part | result |
+|---|---|
+| IsSUP cases | **24 / 25**; too strict 0, too lenient 1 (SUP16: "recycles 78 percent every year" accepted; the passage says 2025 only); unflagged 19 / 20 |
+| IsUSE cases | **25 / 25** |
+| gate (≥ 20 / 25 on both) | passed |
+| demo (12) | fully supported 8, no support 4 (U04, U06, T07, F02: no statements); revised 0; useful 8 of 8; confidence high 2, medium 6; LLM calls median 5, max 5 (D-040: median ≤ 6, cap 20) |
+
+## Test and lint output (offline, before the run)
+- `pytest -q`: 880 passed, 2 deselected. ruff check: all passed; ruff format: 136 files
+  formatted. check_spec: OK.
+
+## Design rules covered
+3 (verified-only answer; fallback in 4.7), 5 (revise), 13 (2 revisions, call limit), 15 (strict
+support), 16 (issup model configurable), 17 (code check), 19 (injection test, all four
+prompts), 22 (IsSUP 24/25, IsUSE 25/25).
+
+## Findings and limits
+- **The revision loop was not exercised live:** no demo answer was partially supported. It is
+  covered by mocked tests only.
+- IsSUP missed one overgeneralization (SUP16); 25 cases is a small sample.
+- Same model writes and checks (D-054); a different checker can be tried in Phase 7.
+- F02 has no statements but its "not covered" line is still rendered; how such answers are
+  shown is 4.7's fallback.
+- 7 minor review findings deferred (ledger, listed in the chat report).
+
+## Check by hand (owner)
+1. The demo answers: `answer` in `eval/results/phase4_6_demo.jsonl`.
+2. SUP16: is the miss acceptable for now?
+
+## Checkpoint questions (answers withheld until the owner replies)
+1. Why does the code check run before the LLM support check, and what does it save?
+2. The model said `fully_supported` but listed an unsupported claim without a statement tag.
+   Why does the code then verify nothing instead of trusting "fully_supported"?
+3. Why does IsUSE see only the verified answer, and never the passages?
