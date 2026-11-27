@@ -400,6 +400,7 @@ class LLMClient:
         with self._limiters_lock:
             if model not in self._limiters:
                 rpm, tpm, _ = self.settings.model_limits[model]
+                rpm = max(1, rpm - self.settings.rate_limit_margin)  # D-041
                 self._limiters[model] = RateLimiter(model, rpm, tpm, self.clock)
             return self._limiters[model]
 

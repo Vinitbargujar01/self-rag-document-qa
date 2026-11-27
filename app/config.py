@@ -60,6 +60,9 @@ class Settings(BaseModel):
             "gemma-4-31b-it": (30, 16_000, 14_400),
         }
     )
+    # The limiter allows max(1, rpm - margin) requests/minute, to stay below Google's limit
+    # instead of exactly on it (D-041: a 429 at the 16th request in 60.003 s, limit 15).
+    rate_limit_margin: int = 3
     daily_budget_fraction: float = 0.9  # stop at 90% of requests/day (450 of 500)
     max_llm_concurrency: int = 2
     max_llm_retries: int = 3  # retries per call (4 attempts); every attempt counts as a request
@@ -106,6 +109,13 @@ class Settings(BaseModel):
     reranker_model: str = "BAAI/bge-reranker-base"
     context_budget_tokens: int = 3000
 
+    # --- Phase 2 baseline (D-037, D-039; owner-approved 2026-11-26) ---
+    baseline_top_k: int = 5  # vector-only, no rerank; equals rerank_keep for a fair Phase 3
+    baseline_max_failures_per_day: int = 25  # per Pacific day; above this a run won't start
+    # D-043 (owner-approved): a 503 skips its question; these end the run
+    baseline_max_consecutive_failures: int = 2
+    baseline_max_failures_per_run: int = 5
+
     # --- Self-RAG caps (rule 13; decision D-002) ---
     grading_mode: Literal["batched", "per_chunk"] = "batched"  # decision D-001
     max_rewrites: int = 2
@@ -139,6 +149,12 @@ class Settings(BaseModel):
                 raise ValueError(f"{field}={model} is blocked (20 requests/day free quota)")
             if model not in self.model_limits:
                 raise ValueError(f"{field}={model} has no entry in model_limits")
+        smallest_rpm = min(rpm for rpm, _, _ in self.model_limits.values())
+        if not 0 <= self.rate_limit_margin < smallest_rpm:
+            raise ValueError(
+                f"rate_limit_margin={self.rate_limit_margin} must be 0 or more and below "
+                f"the smallest rpm in model_limits ({smallest_rpm})"
+            )
         if not self.chunk_target_tokens <= self.chunk_max_tokens < self.embedding_max_tokens:
             raise ValueError("need chunk_target_tokens <= chunk_max_tokens < embedding_max_tokens")
         return self

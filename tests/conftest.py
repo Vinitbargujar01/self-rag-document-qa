@@ -107,3 +107,80 @@ def corpus_bytes(name: str) -> bytes:
 
 def corpus_files() -> list[Path]:
     return sorted(p for p in CORPUS.iterdir() if p.suffix in {".pdf", ".docx", ".md", ".txt"})
+
+
+def build_index(service: IngestionService, owner: str, names: list[str]) -> tuple[str, dict]:
+    """Ingest corpus files into a fresh collection; returns (collection id, {name: doc id})."""
+    cid = service.create_collection(owner, f"c-{owner}")
+    ids = {n: service.upload(owner, cid, n, corpus_bytes(n)).document_id for n in names}
+    service.process_pending()
+    return cid, ids
+
+
+# ------------------------------------------------------------------ Phase 2 fakes
+# No Phase 2 module is imported here, so the rest of the suite still collects while the
+# Phase 2 tests are red. Fake outputs are built from plain dicts by schema name.
+
+
+class ProviderError(Exception):
+    """Shaped like google.genai's APIError (.code, .status, .message)."""
+
+    def __init__(
+        self,
+        code: int = 503,
+        status: str = "UNAVAILABLE",
+        message: str = "This model is currently experiencing high demand.",
+    ) -> None:
+        super().__init__(f"{code} {status}. {message}")
+        self.code, self.status, self.message = code, status, message
+
+
+FAKE_OUTPUTS = {
+    "BaselineAnswer": {"answer": "stub answer", "citations": [], "not_found": False},
+    "JudgeVerdict": {"verdict": "correct", "premise_rejected": None, "reason": "stub"},
+}
+
+
+class FakeAnswerBackend:
+    """Deterministic stand-in for Gemini in Phase 2 tests; never touches the network.
+
+    respond(schema, messages) -> model instance (default: FAKE_OUTPUTS by schema name).
+    fail_calls: 1-based call numbers that raise fail_code (default 503). step_seconds:
+    simulated latency.
+    """
+
+    def __init__(
+        self, respond=None, fail_calls=(), clock=None, step_seconds: float = 0.0, fail_code=503
+    ):
+        self.respond = respond
+        self.fail_calls = set(fail_calls)
+        self.fail_code = fail_code
+        self.clock = clock
+        self.step_seconds = step_seconds
+        self.calls: list[tuple[str, list[tuple[str, str]]]] = []
+
+    def invoke_structured(self, model, schema, messages, temperature):
+        self.calls.append((schema.__name__, messages))
+        if self.clock is not None and self.step_seconds:
+            self.clock.sleep(self.step_seconds)
+        if len(self.calls) in self.fail_calls:
+            if self.fail_code == 429:
+                raise ProviderError(429, "RESOURCE_EXHAUSTED", "You exceeded your current quota.")
+            raise ProviderError()
+        if self.respond is not None:
+            return self.respond(schema, messages), 100, 20
+        return schema.model_validate(FAKE_OUTPUTS[schema.__name__]), 100, 20
+
+
+@pytest.fixture
+def answer_llm(settings, fake_clock):
+    """Factory: a fresh LLMClient (new breaker state, like a new process) on one shared
+    usage/cache store, with retries 0 as every Phase 2 live run requires."""
+
+    def build(backend: FakeAnswerBackend | None = None, **overrides):
+        s = settings.model_copy(update={"max_llm_retries": 0, **overrides})
+        backend = backend or FakeAnswerBackend(clock=fake_clock)
+        llm = LLMClient(s, UsageStore(s.storage_dir / "llm.sqlite"), backend, fake_clock)
+        return llm, backend
+
+    return build

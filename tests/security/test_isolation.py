@@ -58,3 +58,24 @@ def test_own_collection_never_returns_other_owner_chunks(two_owners) -> None:
     hits = service.vector_search("bob", b_col, "Velmora revenue Halcyon", k=50)
     hits += service.keyword_search("bob", b_col, "Velmora revenue Halcyon", k=50)
     assert hits and not ({h[0] for h in hits} & alice_chunks)
+
+
+def test_baseline_retrieval_never_returns_other_owner_chunks(two_owners, tmp_path) -> None:
+    """Phase 2 (D-037): the read-only loader, the Chroma copy and the naive retriever all
+    filter by owner; another owner's collection can't even be opened."""
+    from app.retrieval.naive import load_chunks, open_readonly, open_retriever
+
+    from app.ingestion.embed import FakeEmbedder
+
+    service, a_col, b_col, _ = two_owners
+    service.db.close()
+    storage = service.s.storage_dir
+    con = open_readonly(storage / "app.sqlite")
+    bob = load_chunks(con, "bob", b_col)
+    assert bob and all(c.owner_id == "bob" for c in bob)
+    assert load_chunks(con, "bob", a_col) == []
+    with pytest.raises(LookupError):
+        open_retriever(storage, tmp_path / "copy-a", "bob", a_col, FakeEmbedder())
+    retriever = open_retriever(storage, tmp_path / "copy-b", "bob", b_col, FakeEmbedder())
+    hits = retriever.search("bob", b_col, "Velmora revenue Halcyon", k=50)
+    assert hits and all(c.owner_id == "bob" and c.collection_id == b_col for c, _ in hits)
