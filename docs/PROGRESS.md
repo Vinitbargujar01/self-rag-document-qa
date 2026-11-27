@@ -5,16 +5,16 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
 
 ## RESUME HERE
 - **Open item for the Phase 4 plan and Phase 7 (2026-11-27):** hybrid retrieval can bury a passage that only vector search finds, on paraphrased questions (in the top 5: vector 10/12, hybrid 7/12 on 12 hand-written probes). Details, table and limits: "Open items" in [learning/phase-3.md](learning/phase-3.md). No code or default changed.
-- **Phase 3 (retrieval) on branch `phase-3-retrieval`, 2026-11-27:** steps 0 to 9 done,
-  nothing committed, not merged; 0 Gemini requests. Results table:
-  [learning/phase-3.md](learning/phase-3.md); decisions D-044 to D-046. Winner and new
-  defaults: **hybrid + neighbor expansion + 3000-token budget, no reranker** (hit@5 72/75,
-  MRR@5 0.8811, all-facts in context 70/75; baseline 68/75, 0.8087, 64/75). The reranker was
-  tried and rejected (model downloaded to `~/.cache/huggingface`, commit `2cfc18c9`). The
-  Phase 2 baseline pins its own settings and its prompt hash. 580 tests pass. **Next:** the
-  owner answers the 3 checkpoint questions in the phase report, reviews the staged list,
-  approves the commit, then approves the phase for a `--no-ff` merge into main. Open item for Phase 4: confidence
-  needs a signal other than rerank scores.
+- **Phase 3 (retrieval) is merged into `main`** (merge commit `727b097`, `--no-ff`,
+  2026-11-27; branch commit `2b44f98`; docs follow-up merged as `fcf8bce`). 0 Gemini
+  requests. Results table: [learning/phase-3.md](learning/phase-3.md); decisions D-044 to
+  D-046. Defaults: **hybrid + neighbor expansion + 3000-token budget, no reranker** (hit@5
+  72/75, MRR@5 0.8811, all-facts in context 70/75; baseline 68/75, 0.8087, 64/75). The
+  reranker was tried and rejected (model in `~/.cache/huggingface`, commit `2cfc18c9`). The
+  Phase 2 baseline pins its own settings and its prompt hash. Open item for Phase 4:
+  confidence needs a signal other than rerank scores.
+- **Next: Phase 4 (Self-RAG graph)**, branch `phase-4-graph` (created 2026-11-27 from
+  `fcf8bce`). Step 0 done (0a, 0b, 0c, 0d); next 4.1.
 - *Phase 2 notes below.* Phase 2 was merged into `main` (`a4b3761`) before Phase 3 started.
 - **Phase 2 status (2026-11-26 PT, end of day):** all 83 golden questions answered and judged;
   scored offline with `scripts/run_baseline.py --stage score` (self-judged pass 69/83, hit@5

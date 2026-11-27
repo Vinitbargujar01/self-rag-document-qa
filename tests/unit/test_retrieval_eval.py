@@ -247,6 +247,7 @@ def test_named_configs_set_mode_and_reranker_explicitly() -> None:
         "hybrid_rerank_ctx",
         "hybrid_expand",
         "hybrid_expand_budget",
+        "hybrid_kw4_expand_budget",
     ]
     base = Settings(retrieval_mode="hybrid", reranker="cross_encoder")  # defaults ignored
     assert config_settings(base, "vector").retrieval_mode == "vector"
@@ -268,6 +269,8 @@ def test_build_retriever_follows_retrieval_mode() -> None:
     assert isinstance(hybrid, HybridRetriever)
     assert (hybrid.vector, hybrid.keyword) == (vector, keyword)
     assert (hybrid.candidates, hybrid.rrf_k) == (25, 30)
+    kw4 = build_retriever(Settings(retrieval_mode="hybrid", fts_candidates=4), vector, keyword)
+    assert (kw4.candidates, kw4.keyword_candidates) == (25, 4)
 
 
 # --------------------------------------------------------------- step 5: reranker
@@ -380,6 +383,91 @@ def test_hybrid_expand_config() -> None:
         1,
     )
     assert config_settings(Settings(), "hybrid").neighbor_expansion is False
+
+
+# --------------------------------------------- Phase 4 step 0a: keyword pool (D-047)
+
+
+def test_kw4_config_is_hybrid_expand_budget_with_a_keyword_pool_of_4() -> None:
+    from app.config import Settings
+    from eval.retrieval_eval import config_settings
+
+    s = config_settings(Settings(), "hybrid_kw4_expand_budget")
+    assert (s.retrieval_mode, s.reranker, s.neighbor_expansion, s.context_budget) == (
+        "hybrid",
+        "none",
+        True,
+        True,
+    )
+    assert (s.hybrid_candidates, s.fts_candidates) == (25, 4)
+
+
+def test_other_configs_keep_a_keyword_pool_of_25_whatever_the_default() -> None:
+    from app.config import Settings
+    from eval.retrieval_eval import CONFIGS, config_settings
+
+    base = Settings(fts_candidates=4)
+    for name in CONFIGS:
+        if name != "hybrid_kw4_expand_budget":
+            assert config_settings(base, name).fts_candidates == 25, name
+
+
+PROBE_FACTS = {
+    "F1": Fact(id="F1", file="r.pdf", page=1, evidence="evidence text"),
+    "F7": Fact(id="F7", file="r.pdf", page=7, evidence="evidence text"),
+}
+
+
+def test_probe_rows_give_the_first_rank_per_retriever_within_25() -> None:
+    from eval.retrieval_eval import PROBE_DEPTH, Probe, probe_rows
+
+    assert PROBE_DEPTH == 25
+    probes = [
+        Probe(id="X1", question=text_of("X1"), fact_id="F1"),
+        Probe(id="X2", question=text_of("X2"), fact_id="F7"),
+    ]
+    a = FixedRetriever({"X1": [1, 2], "X2": [2, 3]})  # X2: F7 never found
+    b = FixedRetriever({"X1": [3, 4, 5, 6, 7, 8, 1], "X2": [7]})  # X1 at 7, X2 at 1
+    out = probe_rows(probes, {"a": a, "b": b}, PROBE_FACTS, owner_id="local", collection_id="c1")
+    assert a.calls == [(text_of("X1"), 25), (text_of("X2"), 25)]
+    assert [(r["id"], r["fact_id"], r["ranks"]) for r in out] == [
+        ("X1", "F1", {"a": 1, "b": 7}),
+        ("X2", "F7", {"a": None, "b": 1}),
+    ]
+
+
+def test_probe_report_compares_the_phase3_columns_with_the_kw4_config() -> None:
+    from eval.retrieval_eval import CONFIGS, PROBE_CONFIGS
+
+    assert PROBE_CONFIGS == ("keyword", "vector", "hybrid", "hybrid_kw4_expand_budget")
+    assert set(PROBE_CONFIGS) <= set(CONFIGS)
+
+
+def test_probe_report_counts_the_top_5_per_retriever() -> None:
+    from eval.retrieval_eval import format_probe_report, probe_top5
+
+    out = [
+        {"id": "X1", "question": "q1?", "fact_id": "F1", "ranks": {"a": 1, "b": 7}},
+        {"id": "X2", "question": "q2?", "fact_id": "F7", "ranks": {"a": None, "b": 5}},
+    ]
+    assert probe_top5(out) == {"a": 1, "b": 1}
+    report = format_probe_report(out)
+    assert "X1" in report and "q2?" in report and " - " in report
+    assert "top 5: a 1/2  b 1/2" in report
+
+
+def test_the_probe_file_has_12_probes_with_known_facts() -> None:
+    from app.config import Settings
+    from eval.retrieval_eval import load_probes
+    from eval.schema import load_facts, load_golden
+
+    s = Settings()
+    probes = load_probes(s.corpus_dir.parent / "paraphrase_probes.jsonl")
+    facts = {f.id for f in load_facts(s.corpus_dir / "facts.json")}
+    assert len(probes) == 12 and len({p.id for p in probes}) == 12
+    assert {p.fact_id for p in probes} <= facts
+    golden_ids = {g.id for g in load_golden(s.golden_path)}
+    assert not {p.id for p in probes} & golden_ids  # probe ids never clash with golden ids
 
 
 # ------------------------------------------------------------ step 8: --config all

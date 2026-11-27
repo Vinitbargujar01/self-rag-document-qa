@@ -8,21 +8,29 @@ from app.retrieval.naive import ChunkRecord
 
 
 class HybridRetriever:
-    """Asks each retriever for `candidates` hits, fuses the two rankings, returns the top k
-    with their RRF scores."""
+    """Asks vector search for `candidates` hits and keyword search for `keyword_candidates`
+    (default: the same), fuses the two rankings, returns the top k with their RRF scores."""
 
-    def __init__(self, vector: Retriever, keyword: Retriever, candidates: int, rrf_k: int):
+    def __init__(
+        self,
+        vector: Retriever,
+        keyword: Retriever,
+        candidates: int,
+        rrf_k: int,
+        keyword_candidates: int | None = None,
+    ):
         self.vector = vector
         self.keyword = keyword
         self.candidates = candidates
         self.rrf_k = rrf_k
+        self.keyword_candidates = candidates if keyword_candidates is None else keyword_candidates
 
     def search(
         self, owner_id: str, collection_id: str, query: str, k: int
     ) -> list[tuple[ChunkRecord, float]]:
         lists = [
-            r.search(owner_id, collection_id, query, self.candidates)
-            for r in (self.vector, self.keyword)
+            self.vector.search(owner_id, collection_id, query, self.candidates),
+            self.keyword.search(owner_id, collection_id, query, self.keyword_candidates),
         ]
         records = {c.chunk_id: c for hits in lists for c, _ in hits}
         fused = rrf([[c.chunk_id for c, _ in hits] for hits in lists], self.rrf_k)

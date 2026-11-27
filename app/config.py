@@ -102,10 +102,12 @@ class Settings(BaseModel):
     summary_budget_reserve: int = 50  # automatic retries never use the last 50 daily requests
 
     # --- retrieval ---
-    # Defaults = the Phase 3 winner, hybrid_expand_budget (D-046). The Phase 2 baseline
-    # pins its own settings (eval/baseline_run.py BASELINE_RETRIEVAL).
+    # Defaults = hybrid_kw4_expand_budget: the Phase 3 winner (D-046) with a keyword pool
+    # of 4 (D-047). The Phase 2 baseline pins its own settings (eval/baseline_run.py
+    # BASELINE_RETRIEVAL).
     retrieval_mode: Literal["vector", "keyword", "hybrid"] = "hybrid"
     hybrid_candidates: int = 25  # rerank pool (spec: 20 to 30)
+    fts_candidates: int = 4  # keyword pool in hybrid = final k - 1 (D-047)
     rerank_keep: int = 5  # spec: keep 4 to 6
     rrf_k: int = 60
     reranker: Literal["cross_encoder", "none"] = "none"  # tried and rejected (D-046)

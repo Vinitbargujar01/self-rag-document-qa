@@ -17,6 +17,8 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, TypeVar
 
+from pydantic import BaseModel, ConfigDict
+
 from app.baseline import Retriever, format_document, format_locator
 from app.config import Settings
 from app.retrieval.context import apply_budget, order_strong_ends
@@ -44,6 +46,7 @@ _BASE: dict[str, Any] = {
     "reranker_text": "text",
     "neighbor_expansion": False,
     "context_budget": False,
+    "fts_candidates": 25,  # the Phase 3 pool (D-044 to D-046)
 }
 
 CONFIGS: dict[str, dict[str, Any]] = {
@@ -66,6 +69,14 @@ CONFIGS: dict[str, dict[str, Any]] = {
         "reranker": "none",
         "neighbor_expansion": True,
         "context_budget": True,
+    },
+    # Phase 4 step 0a, tuning variant 2 (owner-approved): keyword pool = final k - 1 (D-047)
+    "hybrid_kw4_expand_budget": {
+        "retrieval_mode": "hybrid",
+        "reranker": "none",
+        "neighbor_expansion": True,
+        "context_budget": True,
+        "fts_candidates": FINAL_K - 1,
     },
 }
 
@@ -106,7 +117,13 @@ def build_retriever(
     elif settings.retrieval_mode == "keyword":
         base = keyword
     else:
-        base = HybridRetriever(vector, keyword, settings.hybrid_candidates, settings.rrf_k)
+        base = HybridRetriever(
+            vector,
+            keyword,
+            settings.hybrid_candidates,
+            settings.rrf_k,
+            keyword_candidates=settings.fts_candidates,
+        )
     if settings.reranker == "none":
         return base
     if scorer is None:
@@ -323,6 +340,65 @@ def format_report(config: str, summary: dict, diff: dict, verdict: dict) -> str:
     return "\n".join(lines)
 
 
+# ------------------------------------------- paraphrase probes (Phase 4 step 0a, D-047)
+PROBE_DEPTH = 25  # ranks searched per probe: the Phase 3 pool, as in phase-3.md "Open items"
+PROBE_CONFIGS = ("keyword", "vector", "hybrid", "hybrid_kw4_expand_budget")
+
+
+class Probe(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    question: str
+    fact_id: str
+
+
+def load_probes(path: Path) -> list[Probe]:
+    lines = Path(path).read_text("utf-8").splitlines()
+    return [Probe.model_validate_json(line) for line in lines if line.strip()]
+
+
+def probe_rows(
+    probes: Sequence[Probe],
+    retrievers: dict[str, Retriever],
+    facts_by_id: dict[str, Fact],
+    *,
+    owner_id: str,
+    collection_id: str,
+) -> list[dict]:
+    """Per probe: the rank of the first chunk matching its fact, per retriever (None = not in
+    the first PROBE_DEPTH)."""
+    out = []
+    for p in probes:
+        facts = [facts_by_id[p.fact_id]]
+        ranks = {
+            name: _first_rank(
+                [c for c, _ in r.search(owner_id, collection_id, p.question, PROBE_DEPTH)], facts
+            )
+            for name, r in retrievers.items()
+        }
+        out.append({"id": p.id, "question": p.question, "fact_id": p.fact_id, "ranks": ranks})
+    return out
+
+
+def probe_top5(rows: list[dict]) -> dict[str, int]:
+    names = rows[0]["ranks"] if rows else {}
+    return {
+        n: sum(1 for r in rows if r["ranks"][n] is not None and r["ranks"][n] <= FINAL_K)
+        for n in names
+    }
+
+
+def format_probe_report(rows: list[dict]) -> str:
+    names = list(rows[0]["ranks"]) if rows else []
+    lines = [" | ".join(["id", "fact", *names, "question"])]
+    for r in rows:
+        cells = ["-" if r["ranks"][n] is None else str(r["ranks"][n]) for n in names]
+        lines.append(" | ".join([r["id"], r["fact_id"], *cells, r["question"]]) + " ")
+    counts = probe_top5(rows)
+    lines.append("top 5: " + "  ".join(f"{n} {counts[n]}/{len(rows)}" for n in names))
+    return "\n".join(lines)
+
+
 TYPES = ("answerable", "trap", "overview", "comparison", "follow_up")
 
 
@@ -330,7 +406,7 @@ def format_table(results: list[tuple[str, dict, dict]]) -> str:
     """One row per config: (name, summary, gate verdict). all-facts per type is reported,
     not gated (D-046)."""
     head = (
-        f"{'config':<22} {'hit@5':>6} {'MRR@5':>7} {'MRR@10':>7} {'facts@5':>8} {'facts ctx':>9}"
+        f"{'config':<26} {'hit@5':>6} {'MRR@5':>7} {'MRR@10':>7} {'facts@5':>8} {'facts ctx':>9}"
         f" {'chunks':>6} {'tok mean':>8} {'tok max':>7} {'s/q p50':>7}  gate"
     )
     lines = [head]
@@ -338,7 +414,7 @@ def format_table(results: list[tuple[str, dict, dict]]) -> str:
         o = s["overall"]
         p50 = o.get("seconds_p50")
         lines.append(
-            f"{name:<22} {o['hits_at_5']:>3}/{o['n']:<2}"
+            f"{name:<26} {o['hits_at_5']:>3}/{o['n']:<2}"
             f" {o['mrr_at_5']:>7.4f} {o['mrr_at_10']:>7.4f}"
             f" {o['all_facts_at_5']:>5}/{o['n']:<2} {o['all_facts_context']:>6}/{o['n']:<2}"
             f" {o['context_chunks_mean']:>6.2f} {o['context_tokens_mean']:>8.0f}"
@@ -348,12 +424,12 @@ def format_table(results: list[tuple[str, dict, dict]]) -> str:
     for key, title in (("all_facts_at_5", "all-facts@5 by type"),
                        ("all_facts_context", "all-facts in context by type")):  # fmt: skip
         lines += ["", f"{title} (reported, not gated):",
-                  f"{'config':<22}" + "".join(f" {t:>11}" for t in TYPES)]  # fmt: skip
+                  f"{'config':<26}" + "".join(f" {t:>11}" for t in TYPES)]  # fmt: skip
         for name, s, _ in results:
             cells = []
             for t in TYPES:
                 g = s["by_type"].get(t)
                 cell = "-" if g is None else f"{g[key]}/{g['n']}"
                 cells.append(f" {cell:>11}")
-            lines.append(f"{name:<22}" + "".join(cells))
+            lines.append(f"{name:<26}" + "".join(cells))
     return "\n".join(lines)

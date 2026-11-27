@@ -33,6 +33,12 @@ def test_defaults_are_the_phase3_winner() -> None:
     assert (s.context_budget, s.context_budget_tokens) == (True, 3000)
 
 
+def test_keyword_pool_default_is_final_k_minus_1() -> None:
+    """D-047: all three keep rules passed, so hybrid asks keyword search for 4 chunks."""
+    s = Settings()
+    assert (s.hybrid_candidates, s.fts_candidates) == (25, s.rerank_keep - 1) == (25, 4)
+
+
 def test_retrieval_mode_is_validated() -> None:
     assert Settings(retrieval_mode="hybrid").retrieval_mode == "hybrid"
     with pytest.raises(ValidationError):

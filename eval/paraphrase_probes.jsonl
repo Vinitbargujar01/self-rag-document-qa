@@ -1,0 +1,12 @@
+{"id": "PP01", "question": "What does the orange warning lamp signal?", "fact_id": "M-AMBER"}
+{"id": "PP02", "question": "How quickly do buyers get their purchases now?", "fact_id": "R-LEADTIME"}
+{"id": "PP03", "question": "When is the team returning to the lake?", "fact_id": "N-NEXT"}
+{"id": "PP04", "question": "How much carbon came from purchased electricity?", "fact_id": "R-EMISSIONS"}
+{"id": "PP05", "question": "How many people does the firm employ?", "fact_id": "R-HEADCOUNT"}
+{"id": "PP06", "question": "Who runs the company?", "fact_id": "R-CEO"}
+{"id": "PP07", "question": "Will shareholders get a payout this year?", "fact_id": "R-DIVIDEND"}
+{"id": "PP08", "question": "How hot can the incoming water be?", "fact_id": "M-MAXTEMP"}
+{"id": "PP09", "question": "How often should I swap the coarse pre-filter?", "fact_id": "M-SEDIMENT"}
+{"id": "PP10", "question": "Who was on the survey crew?", "fact_id": "N-TEAM"}
+{"id": "PP11", "question": "How big is the lake?", "fact_id": "N-AREA"}
+{"id": "PP12", "question": "Did the engine on the boat break?", "fact_id": "N-MOTOR"}
