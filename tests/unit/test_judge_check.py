@@ -88,17 +88,24 @@ def test_judge2_tells_the_judge_the_question_type_and_judge1_does_not() -> None:
     assert two.split("\n", 2)[2] == one  # otherwise the same inputs as judge-1
 
 
-@pytest.mark.parametrize("version", ["judge-2", "judge-1"])
-def test_each_version_judges_the_stored_answers_with_one_call_each(
-    answer_llm, tmp_path, version
-) -> None:
+def test_judge2_judges_the_stored_answers_with_one_call_each(answer_llm, tmp_path) -> None:
     llm, backend = answer_llm(FakeAnswerBackend(respond=verdict()))
-    report = judge(llm, tmp_path, version)
+    report = judge(llm, tmp_path, "judge-2")
     assert report.sent == 10 and len(backend.calls) == 10
     assert "stored answer T04" in backend.calls[0][1][-1][1]
-    assert ("Question type:" in backend.calls[0][1][-1][1]) is (version == "judge-2")
-    out = rows(tmp_path / f"phase4_2_{version.replace('-', '')}.jsonl")
+    assert "Question type:" in backend.calls[0][1][-1][1]
+    out = rows(tmp_path / "phase4_2_judge2.jsonl")
     assert [r["id"] for r in out] == list(OWNER) and all(r["parsed"] for r in out)
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_judge1_is_not_part_of_stage_4_2_and_sends_nothing(answer_llm, tmp_path, dry_run) -> None:
+    # D-053 (owner option A): judge-1 on Gemma is removed from 4.2; only judge-2 can run.
+    llm, backend = answer_llm(FakeAnswerBackend(respond=verdict()))
+    with pytest.raises(ValueError, match="judge-1"):
+        judge(llm, tmp_path, "judge-1", dry_run=dry_run, max_requests=None if dry_run else 10)
+    assert backend.calls == [] and llm.requests_sent == 0
+    assert not (tmp_path / "phase4_2_judge1.jsonl").exists()
 
 
 def test_dry_run_counts_10_per_version_and_sends_nothing(answer_llm, tmp_path) -> None:

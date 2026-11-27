@@ -23,14 +23,15 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
   intents correct, LLM calls per question median 1, max 1. Results in
   `eval/results/phase4_1_cases.jsonl` and `phase4_1_demo.jsonl` (ignored). Never re-run it.
   The D-049 group report for {4.1 to 4.3} comes after 4.3.
-- **Stage 4.2 (2026-11-27): offline code built; 0 requests sent; live run not started.**
-  is_relevant (batched and per_chunk), the D-023 experiment, the D-022 judge test, judge-2;
-  D-052 final (design, adoption rules, borderline pairs IR04, IR07, IR12). 723 tests pass. The
-  25 IsREL labels in `tests/graders/is_relevant.jsonl` are accepted as is by the owner
-  (written and re-checked by Claude Code, not hand-labelled). Dry run of
-  `scripts/demo_isrel.py`: flash-lite 18 to send (12 cached), Gemma 45. **Next:** the owner's
-  OK for the live run (at most 30 flash-lite and 45 Gemma requests); the numbers without
-  IR04, IR07 and IR12 are computed offline from the result rows afterwards.
+- **Stage 4.2 (2026-11-27): offline code committed `b3bb8ba`; live run partly done (D-053).**
+  Flash-lite 18/18 ok: batched IsREL 24/25, recall 7/8, 0 false positives (miss IR07; 22/22
+  without IR04, IR07, IR12); demo LLM calls median 2, max 2, zero relevant on U04, U06, T07,
+  fact chunk kept 9 of 10. Batched results are final, never re-run. Gemma per-chunk stopped
+  at `failures_in_a_row` after 4 requests (IR02 ok; IR01, IR03, IR04 503); judge test not
+  started. Option A: judge-1 removed from 4.2; D-022 uses judge-2 only; Gemma stage maximum
+  45 (4 sent, 34 left: 24 per-chunk + 10 judge-2). Dry run: flash-lite 0, Gemma 34 to send.
+  **Next:** the owner's OK to resume (`--max-flash 0 --max-gemma 34`, D-053 resume rule).
+  Open for 4.7: T07 got 0 of 5 relevant, including both chunks that disprove its premise.
   Open: `doc_ids` filter in retrieve by 4.8; `build_retriever` to `app/retrieval/` before Phase 6.
 - *Phase 2 notes below.* Phase 2 was merged into `main` (`a4b3761`) before Phase 3 started.
 - **Phase 2 status (2026-11-26 PT, end of day):** all 83 golden questions answered and judged;

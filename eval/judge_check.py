@@ -1,9 +1,9 @@
 """Stage 4.2 D-022 judge test (D-052), tested offline; scripts/demo_isrel.py wires it.
 
 gemma-4-31b-it judges the stored Phase 2 baseline answers (no new answers are generated) of
-the owner's 10 usable hand-checked questions (D-048), first with judge-2 (told the question
-type: the T02 fix), then with judge-1 (to separate the prompt's effect from the model's). A
-parse failure is a result row, and the run stops at the first one (owner decision 3).
+the owner's 10 usable hand-checked questions (D-048) with judge-2 (told the question type).
+judge-1 on Gemma was removed from stage 4.2 (D-053, owner option A): only judge-2 can run.
+A parse failure is a result row, and the run stops at the first one (owner decision 3).
 """
 
 from __future__ import annotations
@@ -15,10 +15,10 @@ from typing import Literal
 from pydantic import BaseModel
 
 from app.llm import LLMClient
-from app.prompts import JUDGE2_VERSION, JUDGE_VERSION
+from app.prompts import JUDGE2_VERSION
 from eval.analyze_demo import _pending
 from eval.baseline_run import RunReport, _check_live, _Job, _run, read_rows
-from eval.judge import JudgeVerdict, judge2_messages, judge_messages
+from eval.judge import JudgeVerdict, judge2_messages
 from eval.schema import GoldenQuestion
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -28,11 +28,8 @@ JUDGE_PARSE_LIMIT = 1
 N_VERDICTS = 10
 JUDGE1_AGREEMENT_ON_THE_10 = 8  # flash-lite judge-1 vs the owner (T05 and O04 differ)
 
-Version = Literal["judge-2", "judge-1"]
-_VERSIONS = {
-    "judge-2": (judge2_messages, JUDGE2_VERSION),
-    "judge-1": (judge_messages, JUDGE_VERSION),
-}
+Version = Literal["judge-2"]
+_VERSIONS = {"judge-2": (judge2_messages, JUDGE2_VERSION)}  # D-053: judge-1 is not in 4.2
 
 
 class OwnerVerdict(BaseModel):
@@ -61,6 +58,8 @@ def run_judge_test(
     dry_run: bool = False,
 ) -> RunReport:
     """One judge call per question on its stored baseline answer (the judge role's model)."""
+    if version not in _VERSIONS:
+        raise ValueError(f"{version} is not part of stage 4.2 (D-053); only judge-2 runs")
     _check_live(llm, max_requests, dry_run)
     build, prompt_version = _VERSIONS[version]
     answers = {r["id"]: r["answer"] for r in read_rows(Path(answers_path))}

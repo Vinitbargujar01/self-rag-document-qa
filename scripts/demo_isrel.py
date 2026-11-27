@@ -6,15 +6,17 @@ Parts, in order (--part all):
   batched    25 IsREL cases in 6 groups, batched flash-lite        6 flash-lite requests
   demo       12 demo questions through the 4.2 graph, batched     12 flash-lite (analyze cached)
   per_chunk  25 IsREL cases, per chunk, gemma-4-26b-a4b-it        25 Gemma requests
-  judge      judge-2 then judge-1 on gemma-4-31b-it, 10 each      20 Gemma requests
+  judge      judge-2 on gemma-4-31b-it, 10 questions              10 Gemma requests
+             (judge-1 on Gemma was removed from 4.2: D-053)
 Stage maxima (owner-approved): 30 flash-lite and 45 Gemma. Storage is read only (D-037).
 
   # 0 requests: per model, what is already done, cached, and to send; token plan for Gemma
   env -u GOOGLE_API_KEY -u GEMINI_API_KEY HF_HUB_OFFLINE=1 \\
       uv run python scripts/demo_isrel.py --dry-run
-  # live, after the owner's OK: retries 0, a 503 waits 60 s (D-043)
+  # live, after the owner's OK: retries 0, a 503 waits 60 s (D-043). A resume sets each cap
+  # to the dry run's "to send" for that model, within what the stage has left (D-053)
   HF_HUB_OFFLINE=1 SELFRAG_MAX_LLM_RETRIES=0 SELFRAG_CIRCUIT_COOLDOWN_SECONDS=60 \\
-      uv run --env-file .env python scripts/demo_isrel.py --max-flash 30 --max-gemma 45
+      uv run --env-file .env python scripts/demo_isrel.py --max-flash N --max-gemma M
 """
 
 from __future__ import annotations
@@ -62,7 +64,7 @@ from eval.isrel_demo import (  # noqa: E402
     run_demo,
     tpm_plan,
 )
-from eval.judge import judge2_messages, judge_messages  # noqa: E402
+from eval.judge import judge2_messages  # noqa: E402
 from eval.judge_check import (  # noqa: E402
     D022_JUDGE_MODEL,
     agreement,
@@ -206,19 +208,7 @@ def main() -> int:
                     max_requests=left(args.max_gemma, *gemma_reports),
                     dry_run=args.dry_run,
                 )
-                gemma_reports.append(j2)
-                if j2.stopped is None and not stopped():  # judge-1 only after a full judge-2
-                    gemma_reports.append(
-                        run_judge_test(
-                            judge_questions,
-                            version="judge-1",
-                            llm=gemma_judge,
-                            answers_path=answers,
-                            results_dir=results,
-                            max_requests=left(args.max_gemma, *gemma_reports),
-                            dry_run=args.dry_run,
-                        )
-                    )
+                gemma_reports.append(j2)  # judge-1 is not part of 4.2 (D-053)
 
         for r in flash_reports + gemma_reports:
             print(format_plan(r) if args.dry_run else r)
@@ -248,11 +238,7 @@ def main() -> int:
             if "judge" in want:
                 rpm, tpm, _ = s.model_limits[D022_JUDGE_MODEL]
                 stored = {r["id"]: r["answer"] for r in read_rows(answers)}
-                msgs = [
-                    b(q, stored[q.id])
-                    for b in (judge2_messages, judge_messages)
-                    for q in judge_questions
-                ]
+                msgs = [judge2_messages(q, stored[q.id]) for q in judge_questions]
                 print("token plan judge:", tpm_plan(msgs, rpm - s.rate_limit_margin, tpm))
         else:
             report_results(results, owner_verdicts)
@@ -281,13 +267,11 @@ def report_results(results: Path, owner_verdicts) -> None:
         print("D-023:", d023_decision(a, b))
     if (results / DEMO_FILE).exists():
         print("demo:", demo_scores(read_rows(results / DEMO_FILE)))
-    for version in ("judge-2", "judge-1"):
-        path = results / results_file(version)
-        if path.exists():
-            score = agreement(read_rows(path), owner_verdicts)
-            print(f"{version} on Gemma:", score)
-            if version == "judge-2":
-                print("D-022:", d022_decision(score))
+    path = results / results_file("judge-2")
+    if path.exists():
+        score = agreement(read_rows(path), owner_verdicts)
+        print("judge-2 on Gemma:", score)
+        print("D-022:", d022_decision(score))
 
 
 if __name__ == "__main__":
