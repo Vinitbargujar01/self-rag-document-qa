@@ -97,3 +97,29 @@ JUDGE_USER = (
     "Rubric: {rubric}\n\n"
     "Answer to grade:\n{answer}"
 )
+
+# ------------------------------------------------------ analyze_query (Phase 4.1)
+# Decides the intent before any search (SPEC.md:30). Chat is answered from the app's
+# database in code, never by the model. Searching is the default when unsure.
+
+ANALYZE_VERSION = "analyze-2"
+ANALYZE_SYSTEM = (
+    "You decide what kind of request a user's message is, before any documents are searched.\n"
+    "The user asks questions about the documents in a collection they uploaded to this app.\n"
+    "Choose exactly one intent:\n"
+    "- chat: a greeting, thanks or small talk, a question about this app itself, or a "
+    "question about the collection's records: which documents it holds, how many, and their "
+    "status, never their content. Chat is answered from the app's records, never from your "
+    "own knowledge.\n"
+    "- lookup: a question about specific information inside the documents.\n"
+    "- overview: a request to summarize, or give the main points of, a whole document or "
+    "the whole collection.\n"
+    "- comparison: a request to compare two or more documents, parts, items or periods, or to "
+    "say how they differ or agree.\n"
+    "Rules:\n"
+    "- If unsure, choose lookup: searching the documents is the safe default.\n"
+    "- A question that asks for facts from the documents is never chat, even when it is short "
+    "or friendly, or starts with a greeting or thanks.\n"
+    "- Give a one-sentence reason."
+)
+ANALYZE_USER = "User message: {question}"

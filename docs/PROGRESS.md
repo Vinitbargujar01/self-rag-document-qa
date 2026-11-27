@@ -14,7 +14,13 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
   Phase 2 baseline pins its own settings and its prompt hash. Open item for Phase 4:
   confidence needs a signal other than rerank scores.
 - **Next: Phase 4 (Self-RAG graph)**, branch `phase-4-graph` (created 2026-11-27 from
-  `fcf8bce`). Step 0 done (0a, 0b, 0c, 0d); next 4.1.
+  `fcf8bce`). Step 0 done (0a, 0b, 0c, 0d); committed `a618b5c`.
+- **Stage 4.1 (2026-11-27): offline code done, not committed; 0 requests.** State,
+  analyze_query, chat from the database, compiled graph, routing (D-051, proposed). 28 grader
+  cases in `tests/graders/analyze_query.jsonl` (prompt `analyze-2`) await the owner's review;
+  dry run of `scripts/demo_analyze.py`: 40 to send (maximum 40, owner-approved). **Next:**
+  owner reviews the cases and D-051, then OKs the live run (at most 40 flash-lite requests).
+  Open: `doc_ids` filter in retrieve by 4.8; `build_retriever` to `app/retrieval/` before Phase 6.
 - *Phase 2 notes below.* Phase 2 was merged into `main` (`a4b3761`) before Phase 3 started.
 - **Phase 2 status (2026-11-26 PT, end of day):** all 83 golden questions answered and judged;
   scored offline with `scripts/run_baseline.py --stage score` (self-judged pass 69/83, hit@5

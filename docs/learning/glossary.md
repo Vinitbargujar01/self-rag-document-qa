@@ -68,3 +68,14 @@ One line per concept, added in the phase where it first appears.
 - **Context budget:** a maximum number of tokens of retrieved text passed on; here counted in BGE tokens, not Gemini tokens.
 - **MRR@k:** the mean of 1/rank of the first correct chunk within the top k, and 0 when none is in the top k.
 - **MMR (maximal marginal relevance):** picks chunks that are relevant but not near-copies of chunks already picked.
+
+## Phase 4
+- **Graph state:** the shared dictionary every node reads and updates; here a TypedDict with `total=False`, so every field is optional.
+- **Node:** one small function in the graph: it gets the state and returns only the fields it changes (a partial update).
+- **Reducer:** how LangGraph merges a node's update into a field; `trace` uses `operator.add`, so new entries are appended instead of replacing the list.
+- **Conditional edge:** an edge whose next node is chosen at run time by a routing function (`route_after_<node>`) that returns a label.
+- **Compiled graph:** the runnable object `StateGraph.compile()` returns; built once and reused for every question.
+- **Intent:** what kind of request a question is (chat, lookup, overview, comparison); it decides which path the graph takes.
+- **Per-pass vs global field:** per-pass fields belong to one retrieval pass and are cleared before a rewrite; global fields live for the whole question.
+- **Grader case:** a labeled example (input plus the expected decision) used to measure one grader's accuracy.
+- **Trace entry:** one record per node run: node, decision, reason, time, tokens and cost, shown to the user.

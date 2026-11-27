@@ -1,0 +1,150 @@
+"""Stage 4.1: chat answered from the database, retrieval with retrieval_query (rule 1), and
+the compiled graph. Mocked LLM and a fixed retriever: no network, no model."""
+
+from __future__ import annotations
+
+from langgraph.graph.state import CompiledStateGraph
+
+from app.graph.build import GraphDeps, build_graph
+from app.graph.nodes import chat_answer, retrieve
+from app.graph.state import initial_state
+from app.retrieval.naive import ChunkRecord
+from tests.conftest import FakeAnswerBackend
+
+
+def rec(cid: str, file_name: str = "a.pdf") -> ChunkRecord:
+    return ChunkRecord(
+        cid, "u1", "c1", "d1", file_name, 0, f"text {cid}", cid, ("S",), 2, None, None
+    )
+
+
+class FixedRetriever:
+    def __init__(self, ids: list[str]) -> None:
+        self.ids = ids
+        self.calls: list[tuple[str, str, str, int]] = []
+
+    def search(self, owner_id, collection_id, query, k):
+        self.calls.append((owner_id, collection_id, query, k))
+        return [(rec(i), 1.0 / (n + 1)) for n, i in enumerate(self.ids[:k])]
+
+
+DOCS = [
+    {"id": "d1", "file_name": "a.pdf", "status": "ready"},
+    {"id": "d2", "file_name": "b.docx", "status": "processing"},
+]
+
+
+class DocList:
+    def __init__(self, docs=DOCS) -> None:
+        self.docs = docs
+        self.calls: list[tuple[str, str]] = []
+
+    def __call__(self, owner_id, collection_id):
+        self.calls.append((owner_id, collection_id))
+        return self.docs
+
+
+def by_intent(table: dict[str, str]):
+    """The fake analyzer: the intent comes from the question text."""
+    return lambda schema, messages: schema(
+        intent=next(i for q, i in table.items() if q in messages[-1][1]), reason="stub"
+    )
+
+
+INTENTS = {"Hello": "chat", "notice period": "lookup", "Summarize": "overview"}
+
+
+def graph(answer_llm, retriever=None, docs=None):
+    llm, backend = answer_llm(FakeAnswerBackend(respond=by_intent(INTENTS)))
+    retriever = retriever or FixedRetriever(["c1", "c2", "c3", "c4", "c5", "c6"])
+    docs = docs or DocList()
+    deps = GraphDeps(llm=llm, retriever=retriever, list_documents=docs, k=5)
+    return build_graph(deps), backend, retriever, docs
+
+
+# ------------------------------------------------------------------------ chat answer
+
+
+def test_chat_answer_lists_the_documents_and_names_its_database_source() -> None:
+    docs = DocList()
+    update = chat_answer(initial_state("Hello!", owner_id="u1", collection_id="c1"),
+                         list_documents=docs)  # fmt: skip
+    assert docs.calls == [("u1", "c1")]
+    answer = update["answer"]
+    assert "2 documents" in answer and "a.pdf (ready)" in answer and "b.docx (processing)" in answer
+    assert "database" in answer.casefold()  # D-007: chat answers name their source
+    assert update["citations"] == [] and update["trace"][0]["node"] == "chat_answer"
+    assert update["trace"][0]["tokens"] == 0  # no LLM call
+
+
+def test_chat_answer_lists_only_the_selected_documents() -> None:
+    state = initial_state("Hello!", owner_id="u1", collection_id="c1", doc_ids=["d2"])
+    answer = chat_answer(state, list_documents=DocList())["answer"]
+    assert "1 document" in answer and "b.docx" in answer and "a.pdf" not in answer
+
+
+def test_chat_answer_for_an_empty_collection() -> None:
+    state = initial_state("Hello!", owner_id="u1", collection_id="c1")
+    answer = chat_answer(state, list_documents=DocList([]))["answer"]
+    assert "no documents" in answer.casefold() and "database" in answer.casefold()
+
+
+# --------------------------------------------------------------------------- retrieve
+
+
+def test_retrieve_searches_with_the_retrieval_query_not_the_question() -> None:  # rule 1
+    retriever = FixedRetriever(["c1", "c2"])
+    state = {**initial_state("original?", owner_id="u1", collection_id="c1"),
+             "retrieval_query": "rewritten query", "intent": "lookup"}  # fmt: skip
+    update = retrieve(state, retriever=retriever, k=5)
+    assert retriever.calls == [("u1", "c1", "rewritten query", 5)]
+    assert [c.chunk_id for c in update["docs"]] == ["c1", "c2"]
+    assert update["rerank_scores"] == [1.0, 0.5]
+    assert "question" not in update and "retrieval_query" not in update
+    assert update["trace"][0]["node"] == "retrieve" and update["trace"][0]["decision"] == "2 chunks"
+
+
+def test_overview_and_comparison_say_their_own_path_comes_in_4_8() -> None:
+    state = {**initial_state("q?", owner_id="u1", collection_id="c1"), "intent": "comparison"}
+    reason = retrieve(state, retriever=FixedRetriever(["c1"]), k=5)["trace"][0]["reason"]
+    assert "4.8" in reason
+
+
+# ------------------------------------------------------------------------------ graph
+
+
+def test_build_graph_compiles_the_4_1_nodes_with_a_conditional_edge(answer_llm) -> None:
+    app, _, _, _ = graph(answer_llm)
+    assert isinstance(app, CompiledStateGraph)
+    drawn = app.get_graph()
+    assert set(drawn.nodes) == {"__start__", "analyze_query", "chat_answer", "retrieve", "__end__"}
+    conditional = {(e.source, e.target) for e in drawn.edges if e.conditional}
+    assert conditional == {("analyze_query", "chat_answer"), ("analyze_query", "retrieve")}
+
+
+def test_a_chat_question_is_answered_from_the_database_with_one_llm_call(answer_llm) -> None:
+    app, backend, retriever, docs = graph(answer_llm)
+    out = app.invoke(initial_state("Hello there", owner_id="u1", collection_id="c1"))
+    assert out["intent"] == "chat" and "a.pdf (ready)" in out["answer"]
+    assert len(backend.calls) == 1 and out["llm_calls"] == 1  # the analyzer only
+    assert retriever.calls == [] and docs.calls == [("u1", "c1")]
+    assert [e["node"] for e in out["trace"]] == ["analyze_query", "chat_answer"]
+
+
+def test_a_lookup_question_retrieves_with_the_users_question(answer_llm) -> None:  # rule 1
+    app, _, retriever, docs = graph(answer_llm)
+    q = "What is the notice period?"
+    out = app.invoke(initial_state(q, owner_id="u1", collection_id="c1"))
+    assert retriever.calls == [("u1", "c1", q, 5)] and docs.calls == []
+    assert out["question"] == out["retrieval_query"] == q
+    assert len(out["docs"]) == 5 and out["llm_calls"] == 1
+    assert [e["node"] for e in out["trace"]] == ["analyze_query", "retrieve"]
+
+
+def test_one_compiled_graph_answers_many_questions(answer_llm) -> None:  # compile once
+    app, backend, _, _ = graph(answer_llm)
+    first = app.invoke(initial_state("Summarize the file", owner_id="u1", collection_id="c1"))
+    second = app.invoke(initial_state("Hello", owner_id="u1", collection_id="c1"))
+    assert (first["intent"], second["intent"]) == ("overview", "chat")
+    assert [e["node"] for e in second["trace"]] == ["analyze_query", "chat_answer"]  # fresh state
+    assert len(backend.calls) == 2
