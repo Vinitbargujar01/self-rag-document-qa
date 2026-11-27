@@ -182,3 +182,14 @@ prompts), 22 (IsSUP 24/25, IsUSE 25/25).
 2. The model said `fully_supported` but listed an unsupported claim without a statement tag.
    Why does the code then verify nothing instead of trusting "fully_supported"?
 3. Why does IsUSE see only the verified answer, and never the passages?
+
+**Checkpoint outcome (2026-11-28):** the owner asked Claude Code to answer the three questions;
+the answers were given in chat (Q1: code can check a quote exactly and for free, so invented or
+miscopied citations are removed before the model and a request is saved when nothing passes;
+Q2: of two contradictory signals the cautious one is trusted, because showing an unsupported
+statement as verified breaks rule 3 while withholding a correct one only costs a retry; Q3:
+IsUSE judges relevance to the question, not truth, and sees exactly what the user would see).
+Recorded as **not answered by the owner**.
+
+## Owner approval
+Group {4.4 to 4.6} approved by the owner in chat on 2026-11-28 (D-049, D-059).

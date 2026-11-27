@@ -54,8 +54,9 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
   Committed `8e7ee2a`. **Live run 2026-11-27 12:49 to 12:53 PT:** 60 flash-lite, 0 failures;
   IsSUP cases 24/25 (SUP16 lenient), IsUSE 25/25, gate passed; demo fully 8, no support 4,
   revised 0, useful 8/8, LLM calls median 5, max 5. Never re-run it. Report: group 2 in
-  [learning/phase-4.md](learning/phase-4.md). **Next:** checkpoint answers and the owner's
-  approval of group {4.4 to 4.6}; then plan group {4.7, 4.8}.
+  [learning/phase-4.md](learning/phase-4.md). **Group {4.4 to 4.6} approved 2026-11-28** (D-059;
+  checkpoints answered by Claude Code at the owner's request). **Next:** plan group {4.7, 4.8}
+  when the owner asks (open: confidence after the cap, T07, F02-style answers, report summary).
   Open for 4.7: T07 got 0 of 5 relevant, including both chunks that disprove its premise.
   Open: `doc_ids` filter in retrieve by 4.8; `build_retriever` to `app/retrieval/` before Phase 6.
 - *Phase 2 notes below.* Phase 2 was merged into `main` (`a4b3761`) before Phase 3 started.
