@@ -63,9 +63,8 @@ def test_own_collection_never_returns_other_owner_chunks(two_owners) -> None:
 def test_baseline_retrieval_never_returns_other_owner_chunks(two_owners, tmp_path) -> None:
     """Phase 2 (D-037): the read-only loader, the Chroma copy and the naive retriever all
     filter by owner; another owner's collection can't even be opened."""
-    from app.retrieval.naive import load_chunks, open_readonly, open_retriever
-
     from app.ingestion.embed import FakeEmbedder
+    from app.retrieval.naive import load_chunks, open_readonly, open_retriever
 
     service, a_col, b_col, _ = two_owners
     service.db.close()

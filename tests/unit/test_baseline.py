@@ -7,12 +7,12 @@ from __future__ import annotations
 import re
 
 import pytest
-from app.baseline import BaselineAnswer, Citation, answer_question, build_messages, format_locator
-from app.retrieval.naive import ChunkRecord, IndexMismatchError, NaiveRetriever, ScopeError
 
+from app.baseline import BaselineAnswer, Citation, answer_question, build_messages, format_locator
 from app.config import get_settings
 from app.ingestion.embed import FakeEmbedder
 from app.prompts import DATA_NOT_INSTRUCTIONS
+from app.retrieval.naive import ChunkRecord, IndexMismatchError, NaiveRetriever, ScopeError
 from app.storage.vectors import InMemoryVectorStore
 from tests.conftest import FakeAnswerBackend
 

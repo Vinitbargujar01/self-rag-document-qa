@@ -13,7 +13,10 @@ from __future__ import annotations
 import sqlite3
 
 import pytest
+
 from app.baseline import answer_question
+from app.ingestion.embed import FakeEmbedder
+from app.llm import LLMClient, UsageStore
 from app.retrieval.naive import (
     EmbedderMismatchError,
     UnsafeReadError,
@@ -22,11 +25,8 @@ from app.retrieval.naive import (
     open_readonly,
     open_retriever,
 )
-from eval.baseline_run import storage_fingerprint, summary_snapshot
-
-from app.ingestion.embed import FakeEmbedder
-from app.llm import LLMClient, UsageStore
 from app.storage.vectors import ChromaStore
+from eval.baseline_run import storage_fingerprint, summary_snapshot
 from tests.conftest import build_index, make_service
 
 OWNER = "local"
