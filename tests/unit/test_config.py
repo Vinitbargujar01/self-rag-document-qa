@@ -24,6 +24,21 @@ def test_retrieval_ranges_follow_spec() -> None:
     assert 4 <= s.rerank_keep <= 6
 
 
+def test_defaults_are_the_phase3_winner() -> None:
+    """D-046: hybrid + neighbor expansion (window 1) + context budget, no reranker. The
+    Phase 2 baseline pins its own settings (tests/unit/test_baseline_pinned.py)."""
+    s = Settings()
+    assert (s.retrieval_mode, s.reranker) == ("hybrid", "none")
+    assert (s.neighbor_expansion, s.neighbor_window) == (True, 1)
+    assert (s.context_budget, s.context_budget_tokens) == (True, 3000)
+
+
+def test_retrieval_mode_is_validated() -> None:
+    assert Settings(retrieval_mode="hybrid").retrieval_mode == "hybrid"
+    with pytest.raises(ValidationError):
+        Settings(retrieval_mode="bm25-only")
+
+
 def test_env_override(monkeypatch) -> None:
     get_settings.cache_clear()
     monkeypatch.setenv("SELFRAG_MAX_LLM_CALLS_PER_QUESTION", "7")
@@ -61,3 +76,21 @@ def test_daily_budget_stops_before_limit() -> None:
 def test_chunk_max_fits_embedding_window() -> None:
     s = Settings()
     assert s.chunk_target_tokens <= s.chunk_max_tokens < s.embedding_max_tokens
+
+
+def test_reranker_runs_on_cpu_with_a_512_token_window() -> None:
+    """Explicit device so timings repeat; 512 is bge-reranker-base's window (D-003)."""
+    s = Settings()
+    assert s.reranker_device == "cpu"
+    assert s.reranker_max_tokens == 512
+
+
+def test_reranker_reads_the_body_by_default() -> None:
+    assert Settings().reranker_text == "text"
+    assert Settings(reranker_text="embed_text").reranker_text == "embed_text"
+    with pytest.raises(ValidationError):
+        Settings(reranker_text="title")
+
+
+def test_neighbor_expansion_can_be_switched_off() -> None:
+    assert Settings(neighbor_expansion=False).neighbor_expansion is False

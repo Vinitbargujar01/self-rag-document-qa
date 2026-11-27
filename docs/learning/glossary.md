@@ -58,3 +58,13 @@ One line per concept, added in the phase where it first appears.
 - **Read-only, immutable SQLite:** opening a database so it can't be written (`mode=ro`) and without touching its lock files (`immutable=1`).
 - **WAL (write-ahead log):** SQLite's side file of recent writes; an immutable reader ignores it, so it must be empty first.
 - **Fingerprint:** a set of file hashes taken before and after a run; any difference proves something was written.
+
+## Phase 3
+- **BM25:** a keyword score that rewards rare query words appearing often in a chunk, scaled for chunk length.
+- **FTS5 MATCH:** SQLite's full-text search query; `chunks_fts MATCH '"a" OR "b"'` finds chunks containing those words.
+- **RRF (reciprocal rank fusion):** merges ranked lists by adding 1/(k + rank) per list, so only ranks matter, not raw scores.
+- **Cross-encoder (reranker):** a model that reads the question and one chunk together and scores how well the chunk answers it.
+- **Neighbor expansion:** adding the chunks just before and after a retrieved chunk in the same document, for context cut at chunk edges.
+- **Context budget:** a maximum number of tokens of retrieved text passed on; here counted in BGE tokens, not Gemini tokens.
+- **MRR@k:** the mean of 1/rank of the first correct chunk within the top k, and 0 when none is in the top k.
+- **MMR (maximal marginal relevance):** picks chunks that are relevant but not near-copies of chunks already picked.
