@@ -30,7 +30,11 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
   at `failures_in_a_row` after 4 requests (IR02 ok; IR01, IR03, IR04 503); judge test not
   started. Option A: judge-1 removed from 4.2; D-022 uses judge-2 only; Gemma stage maximum
   45 (4 sent, 34 left: 24 per-chunk + 10 judge-2). Dry run: flash-lite 0, Gemma 34 to send.
-  **Next:** the owner's OK to resume (`--max-flash 0 --max-gemma 34`, D-053 resume rule).
+  **Resume run 2026-11-27 11:03 PT (D-054):** 3 Gemma requests (IR01 ok; IR03, IR04 503),
+  stopped at `failures_in_a_row`; judge-2 not started; Gemma in 4.2: 7 of 45. **4.2 closed by
+  D-054:** batched flash-lite stays the IsREL default (D-052 rule); the D-022 judge test moves
+  to Phase 7; 4.3 to 4.7 get two grouped live runs ({4.3, 4.4}, {4.5 to 4.7}); every Phase 4
+  node uses flash-lite; 4.9 (web) dropped. **Next:** plan stage 4.3 with the owner.
   Open for 4.7: T07 got 0 of 5 relevant, including both chunks that disprove its premise.
   Open: `doc_ids` filter in retrieve by 4.8; `build_retriever` to `app/retrieval/` before Phase 6.
 - *Phase 2 notes below.* Phase 2 was merged into `main` (`a4b3761`) before Phase 3 started.
