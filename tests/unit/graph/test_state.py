@@ -30,10 +30,14 @@ D060_FIELDS = {
     "sub_questions",
     "answer_kind",
 }  # fmt: skip  (4.7, 4.8: global)
+D064_FIELDS = {"standalone_question"}  # Phase 5: the condensed question (global)
 
 
 def test_state_has_the_spec_fields_and_the_d009_extras() -> None:
-    assert set(get_type_hints(GraphState)) == SPEC_FIELDS | D009_FIELDS | D056_FIELDS | D060_FIELDS
+    assert (
+        set(get_type_hints(GraphState))
+        == SPEC_FIELDS | D009_FIELDS | D056_FIELDS | D060_FIELDS | D064_FIELDS
+    )
 
 
 def test_every_state_field_is_optional() -> None:  # rule 14: state fields are optional
@@ -45,7 +49,7 @@ def test_every_field_is_either_per_pass_or_global() -> None:
     assert not set(PER_PASS_FIELDS) & set(GLOBAL_FIELDS)
     assert (
         set(PER_PASS_FIELDS) | set(GLOBAL_FIELDS)
-        == SPEC_FIELDS | D009_FIELDS | D056_FIELDS | D060_FIELDS
+        == SPEC_FIELDS | D009_FIELDS | D056_FIELDS | D060_FIELDS | D064_FIELDS
     )
 
 

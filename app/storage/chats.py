@@ -1,0 +1,187 @@
+"""The chat store (Phase 5, D-064): conversations and their turns in SQLite.
+
+Every read and write takes the owner id and filters by it (rule 20): another owner's
+conversation, or a collection that is not the owner's, is reported as not found. Chats stay
+when a document is deleted (D-014); at read time a citation to a deleted document is marked
+`deleted` and its quote is left out (the stored row is not changed; Phase 8 decides on it).
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Literal
+
+from app.storage.db import Database, dumps, now
+
+DocumentExists = Callable[[str, str], bool]  # (owner_id, document_id) -> still in the index?
+
+
+class ConversationNotFoundError(LookupError):
+    """Unknown conversation or collection, or one that belongs to another owner."""
+
+
+@dataclass(frozen=True)
+class Turn:
+    role: Literal["user", "assistant"]
+    content: str
+    standalone_question: str | None = None
+    answer_kind: str | None = None  # verified | partial | not_found | None (chat)
+    confidence: str | None = None
+    citations: list[dict] = field(default_factory=list)
+    trace: list[dict] = field(default_factory=list)
+
+
+class ChatStore:
+    def __init__(self, db: Database, document_exists: DocumentExists | None = None) -> None:
+        self.db = db
+        self._document_exists = document_exists or self._in_documents_table
+
+    def _in_documents_table(self, owner_id: str, document_id: str) -> bool:
+        row = self.db.one(
+            "SELECT 1 FROM documents WHERE id = ? AND owner_id = ?", (document_id, owner_id)
+        )
+        return row is not None
+
+    # ------------------------------------------------------------------ conversations
+    def create_conversation(self, owner_id: str, collection_id: str, title: str) -> str:
+        conv = uuid.uuid4().hex
+        with self.db.tx() as con:
+            owned = con.execute(
+                "SELECT 1 FROM collections WHERE id = ? AND owner_id = ?",
+                (collection_id, owner_id),
+            ).fetchone()
+            if owned is None:
+                raise ConversationNotFoundError("collection not found")
+            t = now()
+            con.execute(
+                "INSERT INTO conversations (id, owner_id, collection_id, title, created_at,"
+                " updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (conv, owner_id, collection_id, title, t, t),
+            )
+        return conv
+
+    def list_conversations(self, owner_id: str, collection_id: str) -> list[dict]:
+        rows = self.db.query(
+            "SELECT * FROM conversations WHERE owner_id = ? AND collection_id = ?"
+            " ORDER BY updated_at DESC, rowid DESC",
+            (owner_id, collection_id),
+        )
+        return [dict(r) for r in rows]
+
+    def conversation(self, owner_id: str, conversation_id: str) -> dict:
+        row = self.db.one(
+            "SELECT * FROM conversations WHERE id = ? AND owner_id = ?",
+            (conversation_id, owner_id),
+        )
+        if row is None:
+            raise ConversationNotFoundError("conversation not found")
+        return dict(row)
+
+    # -------------------------------------------------------------------------- turns
+    def add_turn(self, owner_id: str, conversation_id: str, turn: Turn) -> int:
+        return self._add(owner_id, conversation_id, [turn])[0]
+
+    def add_exchange(
+        self, owner_id: str, conversation_id: str, user_turn: Turn, assistant_turn: Turn
+    ) -> tuple[int, int]:
+        """Both turns in one transaction: either both are stored or neither is."""
+        user_seq, assistant_seq = self._add(owner_id, conversation_id, [user_turn, assistant_turn])
+        return user_seq, assistant_seq
+
+    def _add(self, owner_id: str, conversation_id: str, turns: list[Turn]) -> list[int]:
+        with self.db.tx() as con:
+            if not self._owns(con, owner_id, conversation_id):
+                raise ConversationNotFoundError("conversation not found")
+            last = con.execute(
+                "SELECT COALESCE(MAX(seq), 0) FROM messages WHERE conversation_id = ?",
+                (conversation_id,),
+            ).fetchone()[0]
+            t = now()
+            seqs = []
+            for i, turn in enumerate(turns, start=last + 1):
+                con.execute(
+                    "INSERT INTO messages (id, conversation_id, owner_id, seq, role, content,"
+                    " standalone_question, answer_kind, confidence, citations_json, trace_json,"
+                    " created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        uuid.uuid4().hex, conversation_id, owner_id, i, turn.role, turn.content,
+                        turn.standalone_question, turn.answer_kind, turn.confidence,
+                        dumps(turn.citations), dumps(turn.trace), t,
+                    ),
+                )  # fmt: skip
+                seqs.append(i)
+            con.execute(
+                "UPDATE conversations SET updated_at = ? WHERE id = ?", (t, conversation_id)
+            )
+        return seqs
+
+    @staticmethod
+    def _owns(con: sqlite3.Connection, owner_id: str, conversation_id: str) -> bool:
+        row = con.execute(
+            "SELECT 1 FROM conversations WHERE id = ? AND owner_id = ?",
+            (conversation_id, owner_id),
+        ).fetchone()
+        return row is not None
+
+    def turns(self, owner_id: str, conversation_id: str) -> list[Turn]:
+        self.conversation(owner_id, conversation_id)  # refuses another owner's
+        rows = self.db.query(
+            "SELECT * FROM messages WHERE conversation_id = ? AND owner_id = ? ORDER BY seq",
+            (conversation_id, owner_id),
+        )
+        return [
+            Turn(
+                role=r["role"],
+                content=r["content"],
+                standalone_question=r["standalone_question"],
+                answer_kind=r["answer_kind"],
+                confidence=r["confidence"],
+                citations=[
+                    self._read_citation(owner_id, c) for c in json.loads(r["citations_json"])
+                ],
+                trace=json.loads(r["trace_json"]),
+            )
+            for r in rows
+        ]
+
+    def _read_citation(self, owner_id: str, citation: dict) -> dict:
+        doc = citation.get("document_id")
+        if doc is not None and not self._document_exists(owner_id, doc):
+            return {**citation, "quote": "", "deleted": True}
+        return {**citation, "deleted": False}
+
+
+# ------------------------------------------------------------------ history window
+
+HISTORY_KINDS = ("verified", "partial")  # answers that may enter the history (D-064)
+
+
+def _cut(text: str, max_chars: int) -> str:
+    """At most max_chars characters at a word boundary, then "..."; a first word longer than
+    max_chars is hard-cut, so the result is never empty."""
+    if len(text) <= max_chars:
+        return text
+    head = text[:max_chars]
+    if text[max_chars] != " ":  # mid-word: back up to the last space, if any
+        head = head.rsplit(" ", 1)[0]
+    return head.rstrip() + "..."
+
+
+def history_window(
+    turns: list[Turn], *, max_exchanges: int, max_chars: int
+) -> list[tuple[str, str]]:
+    """The turns the condense step may see (D-064): the last max_exchanges user turns, each
+    with the assistant turn that follows it when that answer was verified or partial (its
+    whole stored answer); not-found and chat answers are left out (rules 3, 9)."""
+    starts = [i for i, t in enumerate(turns) if t.role == "user"][-max_exchanges:]
+    out: list[tuple[str, str]] = []
+    for i in starts:
+        out.append(("user", _cut(turns[i].content, max_chars)))
+        nxt = turns[i + 1] if i + 1 < len(turns) else None
+        if nxt is not None and nxt.role == "assistant" and nxt.answer_kind in HISTORY_KINDS:
+            out.append(("assistant", _cut(nxt.content, max_chars)))
+    return out

@@ -16,12 +16,15 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.baseline import Retriever, format_locator
-from app.graph.state import GraphState, TraceEntry, reset_pass
+from app.graph.state import GraphState, TraceEntry, asked, reset_pass
 from app.llm import CallInfo, LLMClient, Messages
 from app.prompts import (
     ANALYZE_SYSTEM,
     ANALYZE_USER,
     ANALYZE_VERSION,
+    CONDENSE_SYSTEM,
+    CONDENSE_USER,
+    CONDENSE_VERSION,
     GENERATE_SYSTEM,
     GENERATE_SYSTEM_V2,
     GENERATE_USER,
@@ -100,21 +103,94 @@ def analyze_messages(question: str) -> Messages:
     return [("system", ANALYZE_SYSTEM), ("human", ANALYZE_USER.format(question=question))]
 
 
-def analyze_query(state: GraphState, *, llm: LLMClient) -> dict:
-    """The intent of the user's question (never of the search query: rule 1)."""
+class CondenseDecision(BaseModel):
+    standalone_question: str = Field(
+        description="The user's last message rewritten so that it can be understood without "
+        "the earlier turns, by the rules in the instructions."
+    )
+    reason: str = Field(description="One short sentence on what changed.")
+
+
+CondenseOnError = Literal["raise", "continue"]
+
+
+def _one_line(text: str) -> str:
+    return " ".join(text.split())  # every whitespace run, newlines too, becomes one space
+
+
+def condense_messages(question: str, history: Sequence[tuple[str, str]]) -> Messages:
+    """History turns as one escaped line each (D-064, rule 19): a turn's own newlines can
+    never start a fake turn."""
+    lines = "\n".join(f"{role}: {_escape_statement(_one_line(text))}" for role, text in history)
+    human = CONDENSE_USER.format(history=lines, question=_escape_statement(question))
+    return [("system", CONDENSE_SYSTEM), ("human", human)]
+
+
+def condense(
+    state: GraphState, llm: LLMClient, on_error: CondenseOnError, max_chars: int
+) -> tuple[dict, TraceEntry]:
+    """The standalone question (D-064): one call, then names, numbers and codes the rewrite
+    dropped are appended from the user's question only, never from history. A result
+    over max_chars, or a failed call with on_error="continue", keeps the user's question."""
+    start = time.perf_counter()
+    question = state["question"]
+    try:
+        out, info = llm.structured(
+            "condense", CondenseDecision,
+            condense_messages(question, state.get("chat_history") or []), CONDENSE_VERSION,
+            label="condense",
+        )  # fmt: skip
+    except Exception as exc:  # noqa: BLE001 - "raise" re-raises; "continue" is traced
+        if on_error == "raise":
+            raise
+        reason = f"condense failed: {getattr(exc, 'provider_error', None) or exc}"[:300]
+        return {}, _entry("condense", "failed", reason, start)
+    standalone = _one_line(out.standalone_question) or question
+    missing = missing_tokens(question, standalone)
+    if missing:
+        standalone = f"{standalone} {' '.join(missing)}"
+    if len(standalone) > max_chars:
+        reason = f"too long ({len(standalone)} > {max_chars} characters); question kept"
+        return {}, _entry("condense", "failed", reason, start, info)
+    decision = "unchanged" if standalone == _one_line(question) else "rewritten"
+    reason = f'"{question}" -> "{standalone}"'
+    if missing:
+        reason += f"; kept from the question: {', '.join(missing)}"
+    update = {
+        "standalone_question": standalone,
+        "retrieval_query": standalone,
+        "queries_tried": [standalone],
+    }
+    return update, _entry("condense", decision, reason, start, info)
+
+
+def analyze_query(
+    state: GraphState,
+    *,
+    llm: LLMClient,
+    on_condense_error: CondenseOnError = "raise",
+    max_chars: int = 500,
+) -> dict:
+    """The intent of the question (never of the search query: rule 1). With history, the
+    question is first condensed (D-064) and the intent is that of the standalone question;
+    without history nothing changes."""
+    calls = state.get("llm_calls", 0)
+    update: dict = {}
+    trace: list[TraceEntry] = []
+    if state.get("chat_history"):
+        update, entry = condense(state, llm, on_condense_error, max_chars)
+        trace.append(entry)
+        calls += 1
     start = time.perf_counter()
     decision, info = llm.structured(
         "analyze",
         AnalyzeDecision,
-        analyze_messages(state["question"]),
+        analyze_messages(update.get("standalone_question") or state["question"]),
         ANALYZE_VERSION,
         label="analyze_query",
     )
-    return {
-        "intent": decision.intent,
-        "llm_calls": state.get("llm_calls", 0) + 1,
-        "trace": [_entry("analyze_query", decision.intent, decision.reason, start, info)],
-    }
+    trace.append(_entry("analyze_query", decision.intent, decision.reason, start, info))
+    return {**update, "intent": decision.intent, "llm_calls": calls + 1, "trace": trace}
 
 
 # ------------------------------------------------------------------------ chat_answer
@@ -192,7 +268,7 @@ def retrieve(
     overview: OverviewPaths | None = None,
     comparison_k: int = 3,
 ) -> dict:
-    """Search with retrieval_query, which starts as the user's question (rule 1). Overview
+    """Search with retrieval_query, which starts as the asked question (rule 1, D-064). Overview
     questions use the stored summaries first (rule 18, 4.8); a rewrite pass always runs one
     lookup search (D-060)."""
     start = time.perf_counter()
@@ -203,7 +279,7 @@ def retrieve(
             state["owner_id"], state["collection_id"], state.get("doc_ids")
         )
         pick = pick_summaries(
-            state["question"], docs, overview.embedder,
+            asked(state), docs, overview.embedder,
             min_score=overview.min_score, margin=overview.margin, per_doc=overview.per_doc,
         )  # fmt: skip
         if pick.mode != "search":
@@ -381,7 +457,7 @@ def is_relevant(
     workers: int,
     prompt: IsrelPrompt = 1,
 ) -> dict:
-    """Keeps the chunks relevant to the user's question (never the search query: the answer
+    """Keeps the chunks relevant to asked(state) (never the search query: the answer
     is for the question). Zero relevant chunks lead to a rewrite (rule 2, 4.7)."""
     start = time.perf_counter()
     docs = list(state.get("docs") or [])
@@ -389,7 +465,7 @@ def is_relevant(
     if not docs:
         entry = _entry_calls("is_relevant", "0 of 0 relevant", "no chunks to grade", start, [])
         return {"relevant_docs": [], "llm_calls": calls, "trace": [entry]}
-    question = state["question"]
+    question = asked(state)
     if mode == "batched":
         grade = grade_batched(question, docs, llm, prompt)
         flags, infos = grade.flags, [grade.info]
@@ -526,7 +602,7 @@ def render_answer(
 
 
 def generate_from_context(state: GraphState, *, llm: LLMClient, prompt: GeneratePrompt = 1) -> dict:
-    """Answers the user's question (never the search query) from the relevant chunks only.
+    """Answers asked(state) (never the search query) from the relevant chunks only.
     With no relevant chunk there is no call; routing that case is stage 4.7."""
     start = time.perf_counter()
     relevant = list(state.get("relevant_docs") or [])
@@ -549,7 +625,7 @@ def generate_from_context(state: GraphState, *, llm: LLMClient, prompt: Generate
     out, info = llm.structured(
         "generator",
         GeneratedAnswer,
-        generate_messages(state["question"], relevant, prompt),
+        generate_messages(asked(state), relevant, prompt),
         GENERATE_V2_VERSION if prompt == 2 else GENERATE_VERSION,
         label="generate_from_context",
     )
@@ -564,7 +640,7 @@ def generate_from_context(state: GraphState, *, llm: LLMClient, prompt: Generate
     return {
         "statements": statements,
         "not_covered": list(out.not_covered),
-        "answer": render_answer(statements, out.not_covered, state["question"]),
+        "answer": render_answer(statements, out.not_covered, asked(state)),
         "llm_calls": calls + 1,
         "trace": [
             _entry("generate_from_context", f"{len(statements)} statements", reason, start, info)
@@ -738,11 +814,11 @@ def support_check(
 
 
 def is_sup(state: GraphState, *, llm: LLMClient, prompt: IssupPrompt = 1) -> dict:
-    """Checks the statements against the relevant chunks for the user's question; only the
+    """Checks the statements against the relevant chunks for asked(state); only the
     verified statements reach `answer` (rule 3)."""
     start = time.perf_counter()
     result = support_check(
-        state["question"],
+        asked(state),
         state.get("statements") or [],
         state.get("relevant_docs") or [],
         llm,
@@ -753,7 +829,7 @@ def is_sup(state: GraphState, *, llm: LLMClient, prompt: IssupPrompt = 1) -> dic
     update = {
         "issup": result.issup,
         "unsupported_claims": result.unsupported_claims,
-        "answer": render_answer(result.verified, not_covered, state.get("question")),
+        "answer": render_answer(result.verified, not_covered, asked(state)),
         "pass_verified": result.verified,
         "llm_calls": calls,
         "trace": [_entry("is_sup", result.issup, result.reason, start, result.info)],
@@ -811,7 +887,7 @@ def revise_answer(state: GraphState, *, llm: LLMClient) -> dict:
     out, info = llm.structured(
         "generator",
         GeneratedAnswer,
-        revise_messages(state["question"], state.get("statements") or [], claims, relevant),
+        revise_messages(asked(state), state.get("statements") or [], claims, relevant),
         REVISE_VERSION,
         label="revise_answer",
     )
@@ -860,7 +936,7 @@ def confidence_for(issup: str | None, verified: Sequence[DraftStatement]) -> str
 
 
 def is_use(state: GraphState, *, llm: LLMClient) -> dict:
-    """Whether the verified answer addresses the user's question; confidence is set only on
+    """Whether the verified answer addresses asked(state); confidence is set only on
     the useful path."""
     start = time.perf_counter()
     answer = state.get("answer")
@@ -870,7 +946,7 @@ def is_use(state: GraphState, *, llm: LLMClient) -> dict:
         return {"isuse": "not_useful", "use_reason": "no verified answer", "llm_calls": calls,
                 "trace": [entry]}  # fmt: skip
     out, info = llm.structured(
-        "isuse", UseDecision, isuse_messages(state["question"], answer), ISUSE_VERSION,
+        "isuse", UseDecision, isuse_messages(asked(state), answer), ISUSE_VERSION,
         label="is_use",
     )  # fmt: skip
     update = {
@@ -958,7 +1034,7 @@ def rewrite_question(state: GraphState, *, llm: LLMClient) -> dict:
     """A new retrieval_query from the question, the queries tried and the trigger only
     (rule 9); clears every per-pass field before the next pass (D-010)."""
     start = time.perf_counter()
-    question = state["question"]
+    question = asked(state)
     tried = list(state.get("queries_tried") or [question])
     trigger = rewrite_trigger(state)
     out, info = llm.structured(
@@ -995,9 +1071,7 @@ def fallback(state: GraphState, *, max_revisions: int) -> dict:
     start = time.perf_counter()
     verified = list(state.get("verified_statements") or [])
     if verified:
-        answer = render_answer(
-            verified, state.get("verified_not_covered") or [], state.get("question")
-        )
+        answer = render_answer(verified, state.get("verified_not_covered") or [], asked(state))
         at_cap = (
             state.get("verified_outcome") == "partially_supported"
             and state.get("revise_tries", 0) >= max_revisions
@@ -1005,7 +1079,7 @@ def fallback(state: GraphState, *, max_revisions: int) -> dict:
         kind, confidence = "partial", "medium" if at_cap else "low"
         reason = f"{len(verified)} verified statements shown"
     else:
-        tried = list(dict.fromkeys(state.get("queries_tried") or [state["question"]]))
+        tried = list(dict.fromkeys(state.get("queries_tried") or [asked(state)]))
         answer = NOT_FOUND.format(queries="; ".join(f'"{q}"' for q in tried))
         kind, confidence = "not_found", "low"
         reason = f"nothing verified; {len(tried)} queries tried"
@@ -1041,10 +1115,10 @@ def split_messages(question: str) -> Messages:
 
 def split_comparison(state: GraphState, *, llm: LLMClient, max_targets: int) -> dict:
     """A comparison question becomes one sub-question per target (rule 18, D-060). It sees
-    only the user's question. Fewer than 2 targets: the retrieve step runs one lookup."""
+    only asked(state). Fewer than 2 targets: the retrieve step runs one lookup."""
     start = time.perf_counter()
     out, info = llm.structured(
-        "splitter", ComparisonSplit, split_messages(state["question"]), SPLIT_VERSION,
+        "splitter", ComparisonSplit, split_messages(asked(state)), SPLIT_VERSION,
         label="split_comparison",
     )  # fmt: skip
     names: list[str] = []

@@ -47,6 +47,8 @@ from tests.unit.test_baseline_prompts import S, found_terms
 
 GRADER_PROMPTS = (
     "ANALYZE_SYSTEM",
+    "CONDENSE_SYSTEM",
+    "CONDENSE_USER",
     "ISREL_BATCH_SYSTEM",
     "ISREL_BATCH_USER",
     "ISREL_CHUNK_SYSTEM",
@@ -145,6 +147,7 @@ def test_every_prompt_version_is_distinct() -> None:
         "isrel-batch-2",
         "isrel-chunk-2",
         "split-1",
+        "condense-1",
     } <= set(versions)
     assert prompts.JUDGE_VERSION == "judge-1"  # the baseline judge stays as it was
 

@@ -106,3 +106,36 @@ def test_doc_ids_filter_and_owner(service) -> None:
         everything = retriever.search("alice", a_col, query, 10, doc_ids=None)
         assert {c.document_id for c, _ in everything} == set(a_ids.values()), retriever
         assert retriever.search("alice", a_col, query, 10, doc_ids=[]) == []  # none selected
+
+
+# ------------------------------------------------------------------ Phase 5 chats (D-064)
+
+
+def test_another_owners_conversation_is_refused(two_owners) -> None:
+    from app.storage.chats import ChatStore, ConversationNotFoundError, Turn
+
+    service, a_col, _, _ = two_owners
+    store = ChatStore(service.db)
+    conv = store.create_conversation("alice", a_col, "mine")
+    store.add_turn("alice", conv, Turn("user", "secret question"))
+    for call in (
+        lambda: store.conversation("bob", conv),
+        lambda: store.turns("bob", conv),
+        lambda: store.add_turn("bob", conv, Turn("user", "q")),
+        lambda: store.add_exchange("bob", conv, Turn("user", "q"), Turn("assistant", "a")),
+    ):
+        with pytest.raises(ConversationNotFoundError):
+            call()
+    assert [t.content for t in store.turns("alice", conv)] == ["secret question"]
+    assert store.list_conversations("bob", a_col) == []
+
+
+def test_conversation_in_another_owners_collection_is_refused(two_owners) -> None:
+    from app.storage.chats import ChatStore, ConversationNotFoundError
+
+    service, a_col, _, _ = two_owners
+    store = ChatStore(service.db)
+    for owner, cid in (("bob", a_col), ("alice", "no-such-id")):
+        with pytest.raises(ConversationNotFoundError):
+            store.create_conversation(owner, cid, "t")
+    assert service.db.one("SELECT COUNT(*) AS n FROM conversations")["n"] == 0

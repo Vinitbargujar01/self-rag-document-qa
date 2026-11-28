@@ -1,7 +1,8 @@
 """SQLite records, keyword index (FTS5), summaries and jobs.
 
 Every table carries owner_id and collection_id, and every read takes both, so one owner can
-never see another owner's rows (rule 20). Chats are added in Phase 5.
+never see another owner's rows (rule 20). Chats (Phase 5, D-064): conversations and
+messages, read and written through app/storage/chats.py.
 """
 
 from __future__ import annotations
@@ -97,6 +98,29 @@ CREATE TABLE IF NOT EXISTS jobs (
     attempts INTEGER NOT NULL DEFAULT 0,
     error TEXT,
     updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS conversations (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    collection_id TEXT NOT NULL REFERENCES collections(id),
+    title TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS messages (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id),
+    owner_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+    content TEXT NOT NULL,
+    standalone_question TEXT,
+    answer_kind TEXT,
+    confidence TEXT,
+    citations_json TEXT NOT NULL DEFAULT '[]',
+    trace_json TEXT NOT NULL DEFAULT '[]',
+    created_at REAL NOT NULL,
+    UNIQUE (conversation_id, seq)
 );
 """
 

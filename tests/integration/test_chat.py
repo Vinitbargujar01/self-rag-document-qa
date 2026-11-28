@@ -1,0 +1,202 @@
+"""Phase 5 Task 5 (D-064): the chat service. The real compiled graph with a fake LLM and an
+in-memory retriever; conversations in a real SQLite file. No network, no embeddings."""
+
+from __future__ import annotations
+
+import pytest
+
+from app.chat import (
+    ChatService,
+    DocumentNotInCollectionError,
+    citations_from,
+    lookup_from_records,
+)
+from app.graph.build import GraphDeps, build_graph
+from app.graph.nodes import (
+    AnalyzeDecision,
+    BatchRelevance,
+    CondenseDecision,
+    DraftStatement,
+    GeneratedAnswer,
+    ResolvedSource,
+    Source,
+    Statement,
+    SupportDecision,
+    TagDecision,
+    UseDecision,
+)
+from app.retrieval.naive import ChunkRecord
+from app.storage.chats import ChatStore, ConversationNotFoundError
+from app.storage.db import Database
+from tests.conftest import FakeAnswerBackend
+from tests.unit.test_chats import add_collection
+
+CHUNK = ChunkRecord(
+    "k1", "u1", "c1", "d1", "pump.docx", 0,
+    "Warning W-12 means the seal is worn. Replace the seal kit SK-3 within one week.",
+    "k1", ("Warnings",), None, None, None,
+)  # fmt: skip
+DOCS = {("u1", "c1"): [{"id": "d1", "file_name": "pump.docx", "status": "ready"}],
+        ("u1", "c2"): [{"id": "d9", "file_name": "other.md", "status": "ready"}],
+        ("u2", "c3"): [{"id": "d5", "file_name": "theirs.md", "status": "ready"}]}  # fmt: skip
+
+GOOD = Statement(text="Warning W-12 means the seal is worn.",
+                 sources=[Source(tag="C1", quote="the seal is worn")])  # fmt: skip
+BAD = Statement(text="The pump must be scrapped.",
+                sources=[Source(tag="C1", quote="Replace the seal kit SK-3")])  # fmt: skip
+
+
+class Retriever:
+    def __init__(self) -> None:
+        self.queries: list[str] = []
+
+    def search(self, owner_id, collection_id, query, k, doc_ids=None):
+        self.queries.append(query)
+        return [(CHUNK, 1.0)]
+
+
+class Script:
+    """Fake model answers by schema; records every condense prompt it is sent."""
+
+    def __init__(self, statements, flagged=(), standalone="How is the worn seal fixed?"):
+        self.statements, self.flagged, self.standalone = statements, list(flagged), standalone
+        self.condense_prompts: list[str] = []
+
+    def __call__(self, schema, messages):
+        name = schema.__name__
+        if schema is CondenseDecision:
+            self.condense_prompts.append(messages[-1][1])
+            return CondenseDecision(standalone_question=self.standalone, reason="r")
+        if schema is AnalyzeDecision:
+            return AnalyzeDecision(intent="lookup", reason="r")
+        if schema is BatchRelevance:
+            return BatchRelevance(decisions=[TagDecision(tag="C1", is_relevant=True)])
+        if schema is GeneratedAnswer:
+            return GeneratedAnswer(statements=self.statements, not_covered=[])
+        if schema is SupportDecision:
+            issup = "partially_supported" if self.flagged else "fully_supported"
+            claims = ["scrapped"] if self.flagged else []
+            return SupportDecision(
+                issup=issup, unsupported_claims=claims, unsupported_statements=self.flagged
+            )
+        if schema is UseDecision:
+            return UseDecision(isuse="useful", reason="r")
+        if name == "RewriteDecision":  # rule 2: zero support leads to a rewrite first
+            return schema(retrieval_query="another query", reason="r")
+        raise AssertionError(name)
+
+
+@pytest.fixture
+def make(tmp_path, answer_llm, settings):
+    def build(script: Script, **deps_kw):
+        db = Database(tmp_path / "app.sqlite")
+        for owner, cid in (("u1", "c1"), ("u1", "c2"), ("u2", "c3")):
+            add_collection(db, owner, cid)
+        store = ChatStore(db, document_exists=lambda owner, doc: True)
+        llm, backend = answer_llm(FakeAnswerBackend(respond=script))
+        retriever = Retriever()
+        deps = GraphDeps(llm=llm, retriever=retriever, k=5, condense_on_error="continue",
+                         list_documents=lambda o, c: DOCS.get((o, c), []), **deps_kw)  # fmt: skip
+        service = ChatService(
+            store, build_graph(deps), settings, lookup_from_records([CHUNK]),
+            list_documents=lambda o, c: DOCS.get((o, c), []),
+        )  # fmt: skip
+        return service, store, backend, retriever
+
+    return build
+
+
+def test_two_turn_conversation_condenses_the_follow_up(make) -> None:
+    script = Script([GOOD])
+    service, store, _, retriever = make(script)
+    conv = service.start("u1", "c1", "What does warning W-12 mean?")
+    first = service.ask("u1", conv, "What does warning W-12 mean?")
+    assert first.answer_kind == "verified" and script.condense_prompts == []  # no history yet
+    assert first.llm_calls == 5  # analyze, IsREL, generate, IsSUP, IsUSE
+    second = service.ask("u1", conv, "How is it fixed?")
+    [prompt] = script.condense_prompts
+    assert "user: What does warning W-12 mean?" in prompt
+    assert "assistant: Warning W-12 means the seal is worn." in prompt  # turn 1's answer
+    assert second.standalone_question == "How is the worn seal fixed?"
+    assert second.llm_calls == 6  # + the condense call
+    assert retriever.queries == ["What does warning W-12 mean?", "How is the worn seal fixed?"]
+    turns = store.turns("u1", conv)
+    assert [t.role for t in turns] == ["user", "assistant", "user", "assistant"]
+    assert turns[2].content == "How is it fixed?"  # the user's words are stored (rule 1)
+    assert turns[2].standalone_question == "How is the worn seal fixed?"
+
+
+def test_the_reply_carries_citations_from_the_verified_statements(make) -> None:
+    service, store, _, _ = make(Script([GOOD]))
+    conv = service.start("u1", "c1", "q")
+    reply = service.ask("u1", conv, "What does warning W-12 mean?")
+    assert reply.citations == [{"document_id": "d1", "file_name": "pump.docx",
+                                "locator": "[pump.docx, § Warnings]",
+                                "quote": "the seal is worn"}]  # fmt: skip
+    assert store.turns("u1", conv)[1].citations == [{**reply.citations[0], "deleted": False}]
+
+
+def test_no_issup_rejected_statement_reaches_the_history(make) -> None:
+    script = Script([GOOD, BAD], flagged=["S2"])
+    service, store, _, _ = make(script, max_revisions=0)  # partial -> fallback at once
+    conv = service.start("u1", "c1", "q")
+    first = service.ask("u1", conv, "What does warning W-12 mean?")
+    assert first.answer_kind == "partial"
+    stored = store.turns("u1", conv)[1].content
+    assert GOOD.text in stored and BAD.text not in stored
+    service.ask("u1", conv, "And then?")
+    [prompt] = script.condense_prompts
+    assert GOOD.text in prompt and BAD.text not in prompt
+
+
+def test_not_found_answer_is_not_used_as_history(make) -> None:
+    script = Script([])  # nothing to say: the graph ends in a not-found answer
+    service, _, _, _ = make(script)
+    conv = service.start("u1", "c1", "q")
+    first = service.ask("u1", conv, "What does warning W-99 mean?")
+    assert first.answer_kind == "not_found"
+    service.ask("u1", conv, "And W-98?")
+    [prompt] = script.condense_prompts
+    assert "user: What does warning W-99 mean?" in prompt and "assistant:" not in prompt
+
+
+def test_title_is_the_first_question_cut_to_60(make) -> None:
+    service, store, _, _ = make(Script([GOOD]))
+    conv = service.start("u1", "c1", "x" * 75)
+    assert store.conversation("u1", conv)["title"] == "x" * 60
+
+
+def test_ask_in_another_owners_conversation_is_refused(make) -> None:
+    service, store, backend, _ = make(Script([GOOD]))
+    conv = service.start("u1", "c1", "q")
+    with pytest.raises(ConversationNotFoundError):
+        service.ask("u2", conv, "What does warning W-12 mean?")
+    assert backend.calls == [] and store.turns("u1", conv) == []
+
+
+def test_doc_ids_outside_the_collection_are_refused(make) -> None:
+    service, store, backend, _ = make(Script([GOOD]))
+    conv = service.start("u1", "c1", "q")
+    for bad in (["d5"], ["d9"], ["d1", "d9"]):  # another owner's; another collection's
+        with pytest.raises(DocumentNotInCollectionError, match="d[59]"):
+            service.ask("u1", conv, "What does warning W-12 mean?", doc_ids=bad)
+    assert backend.calls == [] and store.turns("u1", conv) == []
+    assert service.ask("u1", conv, "What does W-12 mean?", doc_ids=["d1"]).answer_kind
+
+
+def test_citations_come_from_verified_statements_by_chunk_id() -> None:
+    """The best pass's chunks may be gone from relevant_docs after a later pass (D-060)."""
+    source = ResolvedSource("C1", "k1", "the seal is worn", "[x]")
+    verified = [DraftStatement("A.", [source, source])]  # the same quote twice: one citation
+    state = {"answer_kind": "verified", "verified_statements": verified, "relevant_docs": []}
+    assert citations_from(state, "u1", lookup_from_records([CHUNK])) == [
+        {
+            "document_id": "d1",
+            "file_name": "pump.docx",
+            "locator": "[x]",
+            "quote": "the seal is worn",
+        }  # fmt: skip
+    ]
+    assert citations_from({**state, "answer_kind": "not_found"}, "u1",
+                          lookup_from_records([CHUNK])) == []  # fmt: skip
+    assert citations_from(state, "u2", lookup_from_records([CHUNK])) == []  # owner filter

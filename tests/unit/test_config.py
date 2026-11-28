@@ -121,3 +121,20 @@ def test_generate_prompt_setting() -> None:  # D-062 adoption rule failed (T04 n
 
 def test_issup_prompt_setting() -> None:  # D-063: v2 only after its adoption rule passes
     assert Settings().issup_prompt == 1
+
+
+def test_config_has_history_settings() -> None:
+    """Phase 5 (D-064): history window and condense limits, each validated above 0."""
+    s = Settings()
+    assert (s.chat_history_turns, s.chat_turn_max_chars, s.condense_max_chars) == (3, 1000, 500)
+    for name in ("chat_history_turns", "chat_turn_max_chars", "condense_max_chars"):
+        with pytest.raises(ValidationError):
+            Settings(**{name: 0})
+
+
+def test_condense_role_is_flash_lite_and_validated() -> None:  # D-012, D-064
+    s = Settings()
+    assert s.condense_model == "gemini-3.5-flash-lite"
+    assert "condense_model" in ROLE_MODEL_FIELDS
+    with pytest.raises(ValidationError):
+        Settings(condense_model=s.blocked_models[0])

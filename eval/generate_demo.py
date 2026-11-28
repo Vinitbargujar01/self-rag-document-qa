@@ -174,10 +174,9 @@ def run_generate_demo(
         facts = [facts_by_id[f] for f in q.fact_ids if f in facts_by_id]
 
         def call(q=q, facts=facts) -> dict:
-            history = [(t.role, t.content) for t in q.history]
-            state = initial_state(
-                q.question, owner_id=owner_id, collection_id=collection_id, chat_history=history
-            )
+            # Phase 4 ran without history (D-051, D-055); passing it now would add the
+            # Phase 5 condense call (D-064), so the closed stage keeps its exact state.
+            state = initial_state(q.question, owner_id=owner_id, collection_id=collection_id)
             return _generate_row(q, graph.invoke(state), facts)
 
         jobs.append(_Job(q, needs[-1].messages, call, needs=needs))
