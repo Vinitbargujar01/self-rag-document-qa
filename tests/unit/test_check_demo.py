@@ -236,14 +236,13 @@ def test_the_gate_needs_20_of_25_on_both(sup, use, ok) -> None:
     assert gate({"n": 24, "correct": 24}, {"n": 25, "correct": 25}) is False  # incomplete run
 
 
-@pytest.mark.parametrize(("cap", "ok"), [(None, False), (0, True), (104, True), (105, False)])
-def test_check_cap_allows_only_the_stage_maximum(cap, ok) -> None:
+@pytest.mark.parametrize("cap", [None, 0, 50, 104, 105])
+def test_the_closed_4_6_stage_refuses_any_live_run(cap) -> None:  # D-059, D-062 review fix 1
+    """The default graph is now the full 4.8 graph (rewrites, split), so this runner's 4.6
+    worst-case reservation no longer holds; the stage is closed, so only dry runs remain."""
     assert STAGE_MAX_FLASH == 104
-    if ok:
+    with pytest.raises(ValueError, match="closed"):
         check_cap(cap)
-    else:
-        with pytest.raises(ValueError):
-            check_cap(cap)
 
 
 # --------------------------------------------------------------------------- demo

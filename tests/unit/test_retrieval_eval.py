@@ -488,3 +488,11 @@ def test_comparison_table_has_one_row_per_config_with_the_gate() -> None:
     assert "2/3" in vector_row and "0.5000" in vector_row and vector_row.rstrip().endswith("FAIL")
     assert hybrid_row.rstrip().endswith("PASS")
     assert "all-facts in context by type" in table
+
+
+def test_build_retriever_lives_in_app_retrieval() -> None:  # D-051: before Phase 6
+    from app.retrieval.build import build_retriever as app_build
+    from eval.retrieval_eval import build_retriever as eval_build
+
+    assert app_build is eval_build  # one function; eval keeps its import for old scripts
+    assert app_build.__module__ == "app.retrieval.build"

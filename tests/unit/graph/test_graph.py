@@ -451,3 +451,54 @@ def test_comparison_end_to_end_searches_each_target(answer_llm) -> None:
     assert path[:3] == ["analyze_query", "split_comparison", "retrieve"]
     assert retriever.queries == ["about A?", "about B?"]
     assert len(out["docs"]) == 4 and out["answer_kind"] == "verified"
+
+
+def test_confidence_describes_the_pass_that_is_shown(answer_llm) -> None:  # review finding 2
+    """Pass 1: 2 cited chunks, fully supported, not useful. Pass 2: 1 cited chunk, useful.
+    The answer shown is pass 2's, so confidence must be medium, not pass 1's high."""
+    from app.graph.nodes import RewriteDecision
+
+    uses, drafts = ["not_useful", "useful"], []
+
+    def respond(schema, messages):
+        if schema.__name__ == "AnalyzeDecision":
+            return schema(intent="lookup", reason="stub")
+        if schema is BatchRelevance:
+            n = messages[-1][1].count("</document>")
+            return schema(decisions=[TagDecision(tag=f"C{i}", is_relevant=True)
+                                     for i in range(1, n + 1)])  # fmt: skip
+        if schema is GeneratedAnswer:
+            drafts.append(1)
+            n = 2 if len(drafts) == 1 else 1  # pass 1 cites 2 chunks, pass 2 cites 1
+            return schema(statements=[Statement(text=f"S{i}.", sources=[Source(
+                tag=f"C{i}", quote="text")]) for i in range(1, n + 1)], not_covered=[])  # fmt: skip
+        if schema is SupportDecision:
+            return schema(issup="fully_supported", unsupported_claims=[],
+                          unsupported_statements=[])  # fmt: skip
+        if schema is UseDecision:
+            return schema(isuse=uses.pop(0), reason="stub")
+        if schema is RewriteDecision:
+            return schema(retrieval_query="rewritten", reason="stub")
+        raise AssertionError(schema)
+
+    out, path, _ = run(answer_llm, respond)
+    assert path.count("rewrite_question") == 1 and out["isuse"] == "useful"
+    assert out["answer"] == "S1. [a.pdf, p.2]"
+    assert out["confidence"] == "medium"  # one cited chunk in the shown answer
+    assert [s.text for s in out["verified_statements"]] == ["S1."]  # citations follow it
+
+
+def test_per_chunk_grading_never_passes_the_call_limit(answer_llm) -> None:  # review finding 3
+    from app.graph.nodes import ChunkRelevance
+
+    base = scripted(issup=["no_support"])
+
+    def respond(schema, messages):
+        if schema is ChunkRelevance:
+            return schema(is_relevant=True)
+        return base(schema, messages)
+
+    for limit in (20, 12, 9):
+        out, path, _ = run(answer_llm, respond, retriever=PassRetriever(per_search=5),
+                           max_llm_calls=limit, grading_mode="per_chunk")  # fmt: skip
+        assert out["llm_calls"] <= limit, (limit, out["llm_calls"], path)

@@ -100,3 +100,4 @@ One line per concept, added in the phase where it first appears.
 - **Summary match:** choosing which stored document summary an overview question is about, by comparing embeddings in code.
 - **Query splitting:** turning a comparison question into one smaller question per thing being compared.
 - **Sub-question:** one of those smaller questions; each is searched on its own and the results are merged.
+- **Premise correction:** when a question assumes something the documents contradict, the answer says what the documents state instead, with a citation, rather than calling the fact missing.

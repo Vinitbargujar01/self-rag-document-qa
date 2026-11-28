@@ -119,6 +119,8 @@ class NaiveRetriever:
         k: int,
         doc_ids: list[str] | None = None,
     ) -> list[tuple[ChunkRecord, float]]:
+        if doc_ids is not None and not doc_ids:
+            return []  # no document selected: nothing to search (not the whole collection)
         vector = self.embedder.embed_query(query)
         out: list[tuple[ChunkRecord, float]] = []
         for chunk_id, score in self.vectors.query(

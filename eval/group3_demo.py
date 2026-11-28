@@ -94,7 +94,7 @@ def load_split_cases(path: Path = SPLIT_CASES) -> list[SplitCase]:
     return _load(path, SplitCase)
 
 
-def load_rewrite_cases(path: Path = REWRITE_CASES) -> list[RewriteCase]:
+def load_rewrite_cases(path: Path | str = REWRITE_CASES) -> list[RewriteCase]:
     return _load(path, RewriteCase)
 
 
@@ -256,11 +256,12 @@ def run_rewrite_cases(
     results_dir: Path,
     max_requests: int | None,
     dry_run: bool = False,
+    out_name: str = REWRITE_FILE,
 ) -> RunReport:
     """The model's own query, scored before the code repair: protected tokens kept, not an
     earlier query, and no answer phrase in it."""
     _check_live(llm, max_requests, dry_run)
-    out, report = _prepare(results_dir, REWRITE_FILE, "rewrite_cases")
+    out, report = _prepare(results_dir, out_name, "rewrite_cases")
     jobs = []
     for case in _pending(cases, out, report):
         messages = rewrite_messages(case.question, case.queries_tried, case.trigger)
@@ -394,12 +395,13 @@ def run_group3_demo(
     max_llm_calls: int,
     dry_run: bool = False,
     summary_snapshot: Callable[[], object] | None = None,
+    out_name: str = DEMO_FILE,
 ) -> RunReport:
     """The full graph on each demo question. Only the analyze call is known in advance (it
     is cached from 4.1); the rest of a question is reserved as its worst case, so the cap
     is never passed (rule 13)."""
     _check_live(llm, max_requests, dry_run)
-    out, report = _prepare(results_dir, DEMO_FILE, "group3_demo")
+    out, report = _prepare(results_dir, out_name, "group3_demo")
     jobs = []
     for q in _pending(questions, out, report):
         messages = analyze_messages(q.question)
@@ -445,6 +447,7 @@ def group3_deps(settings, *, llm: LLMClient, retriever, list_documents, overview
         grading_mode=settings.grading_mode,
         grading_workers=settings.max_llm_concurrency,
         isrel_prompt=settings.isrel_prompt,
+        generate_prompt=settings.generate_prompt,
         max_revisions=settings.max_revisions,
         max_rewrites=settings.max_rewrites,
         max_llm_calls=settings.max_llm_calls_per_question,

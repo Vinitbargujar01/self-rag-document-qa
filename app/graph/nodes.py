@@ -23,7 +23,9 @@ from app.prompts import (
     ANALYZE_USER,
     ANALYZE_VERSION,
     GENERATE_SYSTEM,
+    GENERATE_SYSTEM_V2,
     GENERATE_USER,
+    GENERATE_V2_VERSION,
     GENERATE_VERSION,
     ISREL_BATCH_SYSTEM,
     ISREL_BATCH_SYSTEM_V2,
@@ -452,12 +454,17 @@ class DraftStatement:
     sources: list[ResolvedSource]
 
 
-def generate_messages(question: str, chunks: Sequence[ChunkRecord]) -> Messages:
+GeneratePrompt = Literal[1, 2]  # v1 as 4.3 to 4.8 ran it; v2 corrects premises (D-062)
+
+
+def generate_messages(
+    question: str, chunks: Sequence[ChunkRecord], prompt: GeneratePrompt = 1
+) -> Messages:
     passages = "\n\n".join(
         document_block(t, c) for t, c in zip(_tags(len(chunks)), chunks, strict=True)
     )
     human = GENERATE_USER.format(question=question, passages=passages)
-    return [("system", GENERATE_SYSTEM), ("human", human)]
+    return [("system", GENERATE_SYSTEM_V2 if prompt == 2 else GENERATE_SYSTEM), ("human", human)]
 
 
 def resolve_statements(
@@ -516,7 +523,7 @@ def render_answer(
     return "\n".join(lines) or None
 
 
-def generate_from_context(state: GraphState, *, llm: LLMClient) -> dict:
+def generate_from_context(state: GraphState, *, llm: LLMClient, prompt: GeneratePrompt = 1) -> dict:
     """Answers the user's question (never the search query) from the relevant chunks only.
     With no relevant chunk there is no call; routing that case is stage 4.7."""
     start = time.perf_counter()
@@ -540,8 +547,8 @@ def generate_from_context(state: GraphState, *, llm: LLMClient) -> dict:
     out, info = llm.structured(
         "generator",
         GeneratedAnswer,
-        generate_messages(state["question"], relevant),
-        GENERATE_VERSION,
+        generate_messages(state["question"], relevant, prompt),
+        GENERATE_V2_VERSION if prompt == 2 else GENERATE_VERSION,
         label="generate_from_context",
     )
     statements, unknown = resolve_statements(out, relevant)
@@ -731,6 +738,7 @@ def is_sup(state: GraphState, *, llm: LLMClient) -> dict:
         "issup": result.issup,
         "unsupported_claims": result.unsupported_claims,
         "answer": render_answer(result.verified, not_covered, state.get("question")),
+        "pass_verified": result.verified,
         "llm_calls": calls,
         "trace": [_entry("is_sup", result.issup, result.reason, start, result.info)],
     }
@@ -856,10 +864,15 @@ def is_use(state: GraphState, *, llm: LLMClient) -> dict:
         "trace": [_entry("is_use", out.isuse, out.reason, start, info)],
     }
     if out.isuse == "useful":
+        # D-062: confidence and the kept citations describe the pass that is shown
+        shown = state.get("pass_verified")
+        if shown is None:  # a state from before D-062 (older tests and runners)
+            shown = state.get("verified_statements") or []
         update["answer_kind"] = "verified"
-        update["confidence"] = confidence_for(
-            state.get("issup"), state.get("verified_statements") or []
-        )
+        update["confidence"] = confidence_for(state.get("issup"), shown)
+        update["verified_statements"] = shown
+        update["verified_outcome"] = state.get("issup")
+        update["verified_not_covered"] = list(state.get("not_covered") or [])
     return update
 
 

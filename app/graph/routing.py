@@ -7,19 +7,21 @@ from __future__ import annotations
 
 from app.graph.state import GraphState
 
-PASS_CALLS = 4  # a rewrite pass needs room for rewrite + IsREL + generate + IsSUP (D-060)
+PASS_CALLS = 4  # rewrite + IsREL (batched: 1 call) + generate + IsSUP (D-060)
 
 
 def _room(state: GraphState, calls: int, max_llm_calls: int) -> bool:
     return state.get("llm_calls", 0) + calls <= max_llm_calls
 
 
-def _can_rewrite(state: GraphState, max_rewrites: int, max_llm_calls: int) -> bool:
-    return state.get("rewrite_tries", 0) < max_rewrites and _room(state, PASS_CALLS, max_llm_calls)
+def _can_rewrite(state: GraphState, max_rewrites: int, max_llm_calls: int, room: int) -> bool:
+    return state.get("rewrite_tries", 0) < max_rewrites and _room(state, room, max_llm_calls)
 
 
-def _rewrite_or_fallback(state: GraphState, max_rewrites: int, max_llm_calls: int) -> str:
-    return "rewrite" if _can_rewrite(state, max_rewrites, max_llm_calls) else "fallback"
+def _rewrite_or_fallback(
+    state: GraphState, max_rewrites: int, max_llm_calls: int, room: int = PASS_CALLS
+) -> str:
+    return "rewrite" if _can_rewrite(state, max_rewrites, max_llm_calls, room) else "fallback"
 
 
 def route_after_analyze(state: GraphState) -> str:
@@ -31,15 +33,22 @@ def route_after_analyze(state: GraphState) -> str:
     return "split" if intent == "comparison" else "retrieve"
 
 
-def route_after_is_relevant(state: GraphState, *, max_rewrites: int, max_llm_calls: int) -> str:
+def route_after_is_relevant(
+    state: GraphState, *, max_rewrites: int, max_llm_calls: int, room: int = PASS_CALLS
+) -> str:
     """At least one relevant chunk -> generate; zero -> rewrite, not not-found (rule 2)."""
     if state.get("relevant_docs"):
         return "generate" if _room(state, 2, max_llm_calls) else "fallback"  # + its IsSUP
-    return _rewrite_or_fallback(state, max_rewrites, max_llm_calls)
+    return _rewrite_or_fallback(state, max_rewrites, max_llm_calls, room)
 
 
 def route_after_is_sup(
-    state: GraphState, *, max_revisions: int, max_rewrites: int, max_llm_calls: int
+    state: GraphState,
+    *,
+    max_revisions: int,
+    max_rewrites: int,
+    max_llm_calls: int,
+    room: int = PASS_CALLS,
 ) -> str:
     """fully_supported -> is_use; partially_supported -> revise_answer while under the global
     revision cap (D-002), then fallback; no_support or no verdict -> rewrite while allowed."""
@@ -50,11 +59,13 @@ def route_after_is_sup(
         if state.get("revise_tries", 0) < max_revisions and _room(state, 2, max_llm_calls):
             return "revise_answer"  # revise + the IsSUP re-check
         return "fallback"
-    return _rewrite_or_fallback(state, max_rewrites, max_llm_calls)
+    return _rewrite_or_fallback(state, max_rewrites, max_llm_calls, room)
 
 
-def route_after_is_use(state: GraphState, *, max_rewrites: int, max_llm_calls: int) -> str:
+def route_after_is_use(
+    state: GraphState, *, max_rewrites: int, max_llm_calls: int, room: int = PASS_CALLS
+) -> str:
     """useful -> end; not_useful -> rewrite while allowed, else fallback."""
     if state.get("isuse") == "useful":
         return "end"
-    return _rewrite_or_fallback(state, max_rewrites, max_llm_calls)
+    return _rewrite_or_fallback(state, max_rewrites, max_llm_calls, room)

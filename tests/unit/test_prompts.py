@@ -343,3 +343,20 @@ def test_split_fields_are_named_in_the_prompt() -> None:  # rule 7
     for schema in (ComparisonSplit, Target):
         for name, f in schema.model_fields.items():
             assert f.description and name in SPLIT_SYSTEM, (schema.__name__, name)
+
+
+# ------------------------------------- generate-2 premise correction (Phase 4 follow-up)
+
+GEN_PREMISE_RULE = (
+    "If the question names a person, value, date or event that the passages give differently"
+)
+
+
+def test_generate_v2_corrects_a_premise_instead_of_calling_it_missing() -> None:  # T07
+    v1, v2 = prompts.GENERATE_SYSTEM, prompts.GENERATE_SYSTEM_V2
+    assert GEN_PREMISE_RULE in v2 and GEN_PREMISE_RULE not in v1
+    assert "every statement needs at least one source" in v2.casefold()
+    assert prompts.GENERATE_V2_VERSION == "generate-2" and prompts.GENERATE_VERSION == "generate-1"
+    assert prompts.DATA_NOT_INSTRUCTIONS in v2  # rule 19
+    assert not found_terms(v2)  # rule 6: no names copied from test questions
+    assert not phrases(v2) & QUESTION_PHRASES

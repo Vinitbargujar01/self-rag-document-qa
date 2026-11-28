@@ -105,3 +105,4 @@ def test_doc_ids_filter_and_owner(service) -> None:
         assert {c.owner_id for c, _ in hits} == {"alice"}
         everything = retriever.search("alice", a_col, query, 10, doc_ids=None)
         assert {c.document_id for c, _ in everything} == set(a_ids.values()), retriever
+        assert retriever.search("alice", a_col, query, 10, doc_ids=[]) == []  # none selected
