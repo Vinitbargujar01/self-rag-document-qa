@@ -502,3 +502,53 @@ def test_per_chunk_grading_never_passes_the_call_limit(answer_llm) -> None:  # r
         out, path, _ = run(answer_llm, respond, retriever=PassRetriever(per_search=5),
                            max_llm_calls=limit, grading_mode="per_chunk")  # fmt: skip
         assert out["llm_calls"] <= limit, (limit, out["llm_calls"], path)
+
+
+# ------------------------------------------------------------------ Phase 5 (D-064)
+
+
+def test_graph_deps_default_to_raise_on_condense_errors(answer_llm) -> None:
+    llm, _ = answer_llm()
+    deps = GraphDeps(llm=llm, retriever=FixedRetriever([]), list_documents=DocList(), k=5)
+    assert (deps.condense_on_error, deps.condense_max_chars) == ("raise", 500)
+
+
+def test_the_graph_condenses_a_follow_up_and_searches_the_standalone_question(answer_llm) -> None:
+    from app.graph.nodes import AnalyzeDecision, CondenseDecision
+
+    def respond(schema, messages):
+        if schema is CondenseDecision:
+            return CondenseDecision(standalone_question="What does code E-7 mean?", reason="r")
+        return AnalyzeDecision(intent="lookup", reason="r")
+
+    llm, _ = answer_llm(FakeAnswerBackend(respond=respond))
+    retriever = FixedRetriever(["c1"])
+    deps = GraphDeps(llm=llm, retriever=retriever, list_documents=DocList(), k=5)
+    app = build_graph(deps, last_node="retrieve")
+    out = app.invoke(initial_state("And that one?", owner_id="u1", collection_id="c1",
+                                   chat_history=[("user", "q"), ("assistant", "a")]))  # fmt: skip
+    assert out["question"] == "And that one?"  # the user's words stay (rule 1)
+    assert out["standalone_question"] == out["retrieval_query"] == "What does code E-7 mean?"
+    assert [q for _, _, q, _ in retriever.calls] == ["What does code E-7 mean?"]
+
+
+def test_graph_passes_continue_to_the_condense_step(answer_llm) -> None:
+    from app.graph.nodes import AnalyzeDecision, CondenseDecision
+
+    def respond(schema, messages):
+        if schema is CondenseDecision:
+            raise ValueError("output did not parse")
+        return AnalyzeDecision(intent="lookup", reason="r")
+
+    llm, _ = answer_llm(FakeAnswerBackend(respond=respond))
+    deps = GraphDeps(llm=llm, retriever=FixedRetriever(["c1"]), list_documents=DocList(), k=5,
+                     condense_on_error="continue")  # fmt: skip
+    out = build_graph(deps, last_node="retrieve").invoke(
+        initial_state(
+            "And that one?",
+            owner_id="u1",
+            collection_id="c1",
+            chat_history=[("user", "q"), ("assistant", "a")],
+        )  # fmt: skip
+    )
+    assert out["trace"][0]["decision"] == "failed" and out["retrieval_query"] == "And that one?"

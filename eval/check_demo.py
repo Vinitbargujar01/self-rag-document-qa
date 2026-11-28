@@ -389,10 +389,9 @@ def run_check_demo(
         needs, extra = _demo_needs(q.question, chunks, llm)
 
         def call(q=q) -> dict:
-            history = [(t.role, t.content) for t in q.history]
-            state = initial_state(
-                q.question, owner_id=owner_id, collection_id=collection_id, chat_history=history
-            )
+            # Phase 4 ran without history (D-051, D-055); passing it now would add the
+            # Phase 5 condense call (D-064), so the closed stage keeps its exact state.
+            state = initial_state(q.question, owner_id=owner_id, collection_id=collection_id)
             return _demo_row(q, graph.invoke(state))
 
         jobs.append(_Job(q, needs[-1].messages, call, needs=needs, worst_extra=extra))

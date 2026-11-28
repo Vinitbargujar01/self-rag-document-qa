@@ -101,3 +101,8 @@ One line per concept, added in the phase where it first appears.
 - **Query splitting:** turning a comparison question into one smaller question per thing being compared.
 - **Sub-question:** one of those smaller questions; each is searched on its own and the results are merged.
 - **Premise correction:** when a question assumes something the documents contradict, the answer says what the documents state instead, with a citation, rather than calling the fact missing.
+- **Condensing:** rewriting a follow-up question into one that can be understood without the earlier turns of the chat.
+- **Standalone question:** the result of condensing; search, grading and generation use it, while the user's own words are kept and shown.
+- **Conversation:** one chat thread inside a collection, with its turns stored in order; a collection can have several.
+- **History window:** the few most recent turns of a conversation that the condense step is allowed to see.
+- **Chat store:** the code that saves and reads conversations and their turns in SQLite, always filtered by owner.

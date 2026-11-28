@@ -22,6 +22,7 @@ from langgraph.graph.state import CompiledStateGraph
 
 from app.baseline import Retriever
 from app.graph.nodes import (
+    CondenseOnError,
     GeneratePrompt,
     GradingMode,
     IsrelPrompt,
@@ -73,6 +74,9 @@ class GraphDeps:
     overview: OverviewPaths | None = None  # stored summaries (4.8); None = lookup search
     comparison_k: int = 3  # settings.comparison_k
     max_comparison_targets: int = 4  # settings.max_comparison_targets
+    # D-064: runners and demos keep "raise" (D-043); only the chat service passes "continue"
+    condense_on_error: CondenseOnError = "raise"
+    condense_max_chars: int = 500  # settings.condense_max_chars
 
 
 def build_graph(
@@ -81,7 +85,15 @@ def build_graph(
 ) -> CompiledStateGraph:
     full = last_node == "is_use"
     g = StateGraph(GraphState)
-    g.add_node("analyze_query", partial(analyze_query, llm=deps.llm))
+    g.add_node(
+        "analyze_query",
+        partial(
+            analyze_query,
+            llm=deps.llm,
+            on_condense_error=deps.condense_on_error,
+            max_chars=deps.condense_max_chars,
+        ),  # fmt: skip
+    )
     g.add_node("chat_answer", partial(chat_answer, list_documents=deps.list_documents))
     g.add_node(
         "retrieve",

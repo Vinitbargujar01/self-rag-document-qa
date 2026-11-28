@@ -92,6 +92,8 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
   cap 75). **Live 03:51-03:55 PT:** 39 requests (day 155 of 450); premise 9/10 but trap
   SUPP09 accepted; old 24/25; T04 and T07 verified -> **not adopted** (both settings stay 1).
   Open item: stricter IsSUP rule + fresh traps. **Next: Phase 5** (owner's choice).
+- **Phase 5 (2026-11-28, branch `phase-5-memory`, D-064): offline build done, not committed.** Plan `docs/plans/phase-5.md` (owner-approved with changes). Chat store, history window, `standalone_question` + `asked(state)`, condense step (`condense-1`), chat service, live-check runner; 25 condense cases (flagged CD05, CD10, CD18, CD21, CD25). Owner decisions: separate condense call; several conversations; collection delete deletes its chats (when built); demo runs F01-F04 only (F05-F07 stay held back). Dry run 0 requests: minimum 30, reservation 165, cap 120. Report: [learning/phase-5.md](learning/phase-5.md). **Next:** owner reviews the flagged labels and the staged list; then yes or no to the live run (at most 120, owner runs it in Terminal).
+- **Open item (2026-11-28, D-064):** whichever phase builds collection delete must add its test: the collection's conversations and messages are removed in the same transaction, and the foreign keys stay satisfied.
 - *Phase 2 notes below.* Phase 2 was merged into `main` (`a4b3761`) before Phase 3 started.
 - **Phase 2 status (2026-11-26 PT, end of day):** all 83 golden questions answered and judged;
   scored offline with `scripts/run_baseline.py --stage score` (self-judged pass 69/83, hit@5

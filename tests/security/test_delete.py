@@ -40,3 +40,28 @@ def test_deleted_file_can_be_uploaded_again(service) -> None:
     service.delete_document("local", first.document_id)
     again = service.upload("local", cid, "l.txt", data)
     assert again.status == "queued" and again.document_id != first.document_id
+
+
+def test_deleting_a_document_keeps_chats_and_marks_citations(service) -> None:
+    """D-014 as extended by D-064: chats stay; at read time a citation to the deleted
+    document has deleted=True and an empty quote (file name and locator kept)."""
+    from app.storage.chats import ChatStore, Turn
+
+    cid = service.create_collection("local", "c")
+    gone = service.upload("local", cid, "r.pdf", corpus_bytes("velmora_annual_report_2025.pdf"))
+    service.process_pending()
+    store = ChatStore(service.db)
+    conv = store.create_conversation("local", cid, "t")
+    cite = {"document_id": gone.document_id, "file_name": "r.pdf", "locator": "p.2",
+            "quote": "revenue rose"}  # fmt: skip
+    answer = Turn("assistant", "Revenue rose. [r.pdf, p.2]", answer_kind="verified",
+                  citations=[cite])  # fmt: skip
+    store.add_exchange("local", conv, Turn("user", "Did revenue rise?"), answer)
+    assert store.turns("local", conv)[1].citations == [{**cite, "deleted": False}]
+
+    service.delete_document("local", gone.document_id)
+
+    user, kept = store.turns("local", conv)
+    assert user.content == "Did revenue rise?" and kept.content == answer.content
+    assert kept.citations == [{**cite, "quote": "", "deleted": True}]
+    assert service.db.count_document_rows(gone.document_id) == dict.fromkeys(DOCUMENT_TABLES, 0)

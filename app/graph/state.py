@@ -48,6 +48,8 @@ class GraphState(TypedDict, total=False):
     verified_not_covered: list[str]  # not_covered of that same pass
     sub_questions: list[str]  # comparison: one per target
     answer_kind: str | None  # verified | partial | not_found
+    # global, D-064 (Phase 5): the question made standalone by condensing (none without history)
+    standalone_question: str
     # per pass (D-010)
     docs: list[Any]
     relevant_docs: list[Any]
@@ -77,6 +79,12 @@ PASS_DEFAULTS: dict[str, Any] = {
 }
 PER_PASS_FIELDS = tuple(PASS_DEFAULTS)
 GLOBAL_FIELDS = tuple(f for f in GraphState.__annotations__ if f not in PASS_DEFAULTS)
+
+
+def asked(state: GraphState) -> str:
+    """The question every node after analyze_query works on (D-064): the standalone question
+    when condensing made one, else the user's own words (rule 1)."""
+    return state.get("standalone_question") or state["question"]
 
 
 def reset_pass() -> dict[str, Any]:

@@ -34,6 +34,7 @@ class Settings(BaseModel):
     isuse_model: str = "gemini-3.5-flash-lite"
     rewrite_model: str = "gemini-3.5-flash-lite"
     splitter_model: str = "gemini-3.5-flash-lite"  # comparison split (4.8, D-060)
+    condense_model: str = "gemini-3.5-flash-lite"  # follow-up condensing (Phase 5, D-064)
     summarizer_model: str = "gemini-3.5-flash-lite"
     judge_model: str = "gemini-3.5-flash-lite"  # D-022: gemma-4-31b-it if it passes 4.2
     temperature: float = 0.0
@@ -141,6 +142,11 @@ class Settings(BaseModel):
     issup_prompt: Literal[1, 2] = 1  # issup-2 accepts premise corrections; adopted by D-063 rule
     isrel_prompt: Literal[1, 2] = 2  # IsREL v2 adds the premise rule (D-060); 1 if the gate fails
 
+    # --- chat history and condensing (Phase 5, D-064) ---
+    chat_history_turns: int = Field(default=3, gt=0)  # exchanges the condense step sees
+    chat_turn_max_chars: int = Field(default=1000, gt=0)  # each history turn is cut to this
+    condense_max_chars: int = Field(default=500, gt=0)  # longer standalone -> "too long"
+
     # --- overview and comparison paths (stage 4.8, D-060) ---
     max_comparison_targets: int = 4
     comparison_k: int = 3  # chunks kept per comparison sub-question
@@ -191,6 +197,7 @@ ROLE_MODEL_FIELDS = (
     "isuse_model",
     "rewrite_model",
     "splitter_model",
+    "condense_model",
     "summarizer_model",
     "judge_model",
 )

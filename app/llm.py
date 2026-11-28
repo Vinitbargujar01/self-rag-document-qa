@@ -37,7 +37,16 @@ from app.config import Settings, get_settings
 log = logging.getLogger(__name__)
 
 Role = Literal[
-    "analyze", "isrel", "generator", "issup", "isuse", "rewrite", "splitter", "summarizer", "judge"
+    "analyze",
+    "condense",
+    "isrel",
+    "generator",
+    "issup",
+    "isuse",
+    "rewrite",
+    "splitter",
+    "summarizer",
+    "judge",
 ]
 Messages = list[tuple[str, str]]  # [("system" | "human", text), ...]
 T = TypeVar("T", bound=BaseModel)
