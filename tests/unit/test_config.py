@@ -117,3 +117,7 @@ def test_group3_settings() -> None:
 
 def test_generate_prompt_setting() -> None:  # D-062 adoption rule failed (T04 not verified)
     assert Settings().generate_prompt == 1
+
+
+def test_issup_prompt_setting() -> None:  # D-063: v2 only after its adoption rule passes
+    assert Settings().issup_prompt == 1

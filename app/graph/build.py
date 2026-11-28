@@ -25,6 +25,7 @@ from app.graph.nodes import (
     GeneratePrompt,
     GradingMode,
     IsrelPrompt,
+    IssupPrompt,
     ListDocuments,
     analyze_query,
     chat_answer,
@@ -65,6 +66,7 @@ class GraphDeps:
     grading_workers: int = 2  # settings.max_llm_concurrency (rule 12)
     isrel_prompt: IsrelPrompt = 1  # closed stages ran v1; new runs pass settings.isrel_prompt
     generate_prompt: GeneratePrompt = 1  # same rule; new runs pass settings.generate_prompt
+    issup_prompt: IssupPrompt = 1  # same rule; new runs pass settings.issup_prompt (D-063)
     max_revisions: int = 2  # settings.max_revisions, global per question (D-002)
     max_rewrites: int = 2  # settings.max_rewrites, one shared cap (SPEC.md:40)
     max_llm_calls: int = 20  # settings.max_llm_calls_per_question (rule 13)
@@ -132,7 +134,7 @@ def build_graph(
         "max_llm_calls": deps.max_llm_calls,
         "room": pass_calls(deps.grading_mode, deps.k),
     }
-    g.add_node("is_sup", partial(is_sup, llm=deps.llm))
+    g.add_node("is_sup", partial(is_sup, llm=deps.llm, prompt=deps.issup_prompt))
     g.add_node("revise_answer", partial(revise_answer, llm=deps.llm))
     g.add_node("is_use", partial(is_use, llm=deps.llm))
     g.add_node("rewrite_question", partial(rewrite_question, llm=deps.llm))

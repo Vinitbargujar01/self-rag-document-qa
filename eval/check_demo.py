@@ -26,7 +26,7 @@ from app.graph.nodes import (
 )
 from app.graph.state import initial_state
 from app.llm import LLMClient
-from app.prompts import GENERATE_VERSION, ISSUP_VERSION, ISUSE_VERSION
+from app.prompts import GENERATE_VERSION, ISSUP_V2_VERSION, ISSUP_VERSION, ISUSE_VERSION
 from app.retrieval.naive import ChunkRecord
 from eval.analyze_demo import _pending
 from eval.baseline_run import CallSpec, RunReport, _check_live, _Job, _run
@@ -83,7 +83,7 @@ def _load(path: Path, model: type[BaseModel]) -> list:
     return [model.model_validate_json(line) for line in lines if line.strip()]
 
 
-def load_issup_cases(path: Path = ISSUP_CASES) -> list[IsSupCase]:
+def load_issup_cases(path: Path | str = ISSUP_CASES) -> list[IsSupCase]:
     return _load(path, IsSupCase)
 
 
@@ -147,18 +147,22 @@ def run_issup_cases(
     results_dir: Path,
     max_requests: int | None,
     dry_run: bool = False,
+    prompt: Literal[1, 2] = 1,
+    out_name: str = ISSUP_FILE,
 ) -> RunReport:
-    """One support_check per case (the code check passes on every case by construction)."""
+    """One support_check per case (the code check passes on every case by construction).
+    prompt 2 and out_name are for the D-063 re-check; the defaults are the 4.4 run."""
     _check_live(llm, max_requests, dry_run)
-    out, report = _prepare(results_dir, ISSUP_FILE, "issup_cases")
+    out, report = _prepare(results_dir, out_name, "issup_cases")
+    version = ISSUP_V2_VERSION if prompt == 2 else ISSUP_VERSION
     jobs = []
     for case in _pending(cases, out, report):
         chunks = case_chunks(case, by_id)
         statements = case_statements(case)
-        messages = issup_call_messages(case.question, statements, chunks)
+        messages = issup_call_messages(case.question, statements, chunks, prompt)
 
         def call(case=case, chunks=chunks, statements=statements) -> dict:
-            result = support_check(case.question, statements, chunks, llm)
+            result = support_check(case.question, statements, chunks, llm, prompt)
             verified = {s.text for s in result.verified}
             predicted = [f"S{i}" for i, s in enumerate(statements, 1) if s.text not in verified]
             info = result.info
@@ -187,9 +191,7 @@ def run_issup_cases(
                 case,
                 messages or [],
                 call,
-                needs=[CallSpec("issup", SupportDecision, messages, ISSUP_VERSION)]
-                if messages
-                else [],
+                needs=[CallSpec("issup", SupportDecision, messages, version)] if messages else [],
             )
         )
     return _run(
@@ -199,7 +201,7 @@ def run_issup_cases(
         llm=llm,
         role="issup",
         schema=SupportDecision,
-        version=ISSUP_VERSION,
+        version=version,
         out=out,
         max_requests=max_requests,
         dry_run=dry_run,

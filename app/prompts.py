@@ -281,6 +281,19 @@ ISSUP_SYSTEM = (
 )
 ISSUP_USER = "Question: {question}\n\nStatements:\n{statements}\n\nPassages:\n{passages}"
 
+# issup-2 (D-063): issup-1 plus one rule, so a correct correction of a false premise is not
+# rejected for naming the wrong value the question assumed (T04, T07). v1 stays as it ran.
+ISSUP_V2_VERSION = "issup-2"
+ISSUP_SYSTEM_V2 = ISSUP_SYSTEM.replace(
+    "less than they do, or when it generalizes beyond them.\n",
+    "less than they do, or when it generalizes beyond them.\n"
+    '- A statement that says the question\'s assumption is wrong (for example "X, not Y", or '
+    '"the question assumes Y, but the passages state X") is supported when its cited '
+    "passages state X and so contradict Y. Y comes from the question and need not appear in "
+    "the passages. X must still match the passages exactly; if X differs from them, or the "
+    "passages do not contradict Y, the statement is not supported.\n",
+)
+
 # ----------------------------------------------------------- revise_answer (Phase 4.5)
 # Fixes only the unsupported claims IsSUP found, in natural sentences (rule 5); the result
 # goes back to IsSUP. Same source and quote rules as generate-1 (D-058).

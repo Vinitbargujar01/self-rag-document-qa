@@ -448,6 +448,7 @@ def group3_deps(settings, *, llm: LLMClient, retriever, list_documents, overview
         grading_workers=settings.max_llm_concurrency,
         isrel_prompt=settings.isrel_prompt,
         generate_prompt=settings.generate_prompt,
+        issup_prompt=settings.issup_prompt,
         max_revisions=settings.max_revisions,
         max_rewrites=settings.max_rewrites,
         max_llm_calls=settings.max_llm_calls_per_question,
