@@ -1,0 +1,207 @@
+"""Phase 6 (D-066): the HTTP API over the real services, with fakes. No network."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from app.keys import key_id
+from tests.api_helpers import BAD_KEY, KEY_A, KEY_B, build_client, sse_events
+from tests.conftest import corpus_bytes
+
+TXT = "px114_maintenance_log.txt"
+
+
+@pytest.fixture
+def api(settings, tokenizer):
+    return build_client(settings, tokenizer)
+
+
+def upload(client, cid, name=TXT, data=None):
+    return client.post(
+        f"/collections/{cid}/documents",
+        params={"filename": name},
+        content=corpus_bytes(name) if data is None else data,
+        headers={"Content-Type": "application/octet-stream"},
+    )
+
+
+def wait_ready(client, cid, doc_id, timeout=30.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        docs = {d["id"]: d for d in client.get(f"/collections/{cid}/documents").json()}
+        if docs[doc_id]["status"] in ("ready", "failed"):
+            return docs[doc_id]
+        time.sleep(0.05)
+    raise AssertionError("document never became ready")
+
+
+def collection(client, name="mine"):
+    return client.post("/collections", json={"name": name}).json()["id"]
+
+
+# ------------------------------------------------------------------ basics
+
+
+def test_health_reports_the_key_source_without_the_key(api) -> None:
+    client, _, _ = api
+    body = client.get("/health").json()
+    assert body["ok"] is True and body["key"] == {"source": "none", "key_id": None}
+
+
+def test_collections_are_created_and_listed(api) -> None:
+    client, _, _ = api
+    cid = collection(client, "Reports")
+    listed = client.get("/collections").json()
+    assert [(c["id"], c["name"]) for c in listed] == [(cid, "Reports")]
+
+
+def test_upload_needs_no_key_and_sends_nothing(api) -> None:
+    client, _, backend = api
+    cid = collection(client)
+    res = upload(client, cid)
+    assert res.status_code == 200 and res.json()["status"] == "queued"
+    doc = wait_ready(client, cid, res.json()["document_id"])
+    assert doc["status"] == "ready" and doc["summary_status"] == "skipped"
+    assert backend.keys_used == []
+
+
+def test_a_duplicate_upload_is_reported(api) -> None:
+    client, _, _ = api
+    cid = collection(client)
+    first = upload(client, cid).json()
+    wait_ready(client, cid, first["document_id"])
+    again = upload(client, cid).json()
+    assert again["status"] == "duplicate" and again["document_id"] == first["document_id"]
+
+
+def test_report_estimate_summarize_and_delete(api) -> None:
+    client, services, _ = api
+    cid = collection(client)
+    doc_id = upload(client, cid).json()["document_id"]
+    wait_ready(client, cid, doc_id)
+    report = client.get(f"/documents/{doc_id}/report").json()
+    assert report["file_name"] == TXT and report["summary_error"] == "not requested"
+    estimate = client.get(f"/documents/{doc_id}/summary-estimate").json()
+    assert estimate == {"estimate": 1, "max_requests": 1}  # retries 0 in the fixture
+    assert client.post(f"/documents/{doc_id}/summarize").status_code == 428  # no key yet
+    client.put("/settings/api-key", json={"key": KEY_A})
+    assert client.post(f"/documents/{doc_id}/summarize").json() == {"summary_status": "done"}
+    assert client.delete(f"/documents/{doc_id}").status_code == 200
+    assert client.get(f"/collections/{cid}/documents").json() == []
+    assert client.get(f"/documents/{doc_id}/report").status_code == 404
+
+
+# ------------------------------------------------------------------ the key panel
+
+
+def test_key_panel_set_change_and_remove(settings, tokenizer) -> None:
+    client, _, _ = build_client(settings, tokenizer, env_key=KEY_B)
+    assert client.get("/settings/api-key").json() == {"source": "env", "key_id": key_id(KEY_B)}
+    res = client.put("/settings/api-key", json={"key": KEY_A})
+    assert res.status_code == 200 and res.json() == {"source": "ui", "key_id": key_id(KEY_A)}
+    removed = client.delete("/settings/api-key").json()
+    assert removed == {"source": "env", "key_id": key_id(KEY_B)}
+
+
+def test_a_bad_key_is_refused_and_the_old_key_stays(api) -> None:
+    client, _, _ = api
+    client.put("/settings/api-key", json={"key": KEY_A})
+    res = client.put("/settings/api-key", json={"key": BAD_KEY})
+    assert res.status_code == 422 and "API key not valid" in res.json()["message"]
+    assert BAD_KEY not in res.text
+    assert client.get("/settings/api-key").json()["key_id"] == key_id(KEY_A)
+
+
+def test_usage_counts_the_active_key(api) -> None:
+    client, services, _ = api
+    client.put("/settings/api-key", json={"key": KEY_A})
+    cid = collection(client)
+    conv = client.post(f"/collections/{cid}/conversations", json={"first_question": "q"}).json()
+    client.post(f"/conversations/{conv['id']}/ask", json={"question": "Which documents?"})
+    usage = client.get("/usage").json()
+    model = services.settings.analyze_model
+    assert usage["key"]["key_id"] == key_id(KEY_A)
+    [row] = [r for r in usage["models"] if r["model"] == model]
+    assert row["requests_today"] == 1 and row["budget"] == services.llm.daily_budget(model)
+
+
+# ------------------------------------------------------------------ chat
+
+
+def test_ask_streams_trace_events_then_the_answer(api) -> None:
+    client, _, _ = api
+    client.put("/settings/api-key", json={"key": KEY_A})
+    cid = collection(client)
+    conv = client.post(f"/collections/{cid}/conversations", json={"first_question": "q"}).json()
+    res = client.post(f"/conversations/{conv['id']}/ask", json={"question": "Which documents?"})
+    assert res.status_code == 200 and res.headers["content-type"].startswith("text/event-stream")
+    events = sse_events(res.text)
+    kinds = [k for k, _ in events]
+    assert kinds[-1] == "answer" and set(kinds[:-1]) == {"trace"}
+    assert events[0][1]["node"] == "analyze_query"
+    answer = events[-1][1]
+    assert answer["conversation_id"] == conv["id"] and answer["trace"] == [
+        e for _, e in events[:-1]
+    ]
+    messages = client.get(f"/conversations/{conv['id']}/messages").json()
+    assert [m["role"] for m in messages] == ["user", "assistant"]
+    listed = client.get(f"/collections/{cid}/conversations").json()
+    assert [c["id"] for c in listed] == [conv["id"]]
+
+
+def test_ask_without_a_key_is_refused_before_anything_is_sent(api) -> None:
+    client, _, backend = api
+    cid = collection(client)
+    conv = client.post(f"/collections/{cid}/conversations", json={"first_question": "q"}).json()
+    res = client.post(f"/conversations/{conv['id']}/ask", json={"question": "Which documents?"})
+    assert res.status_code == 428 and backend.keys_used == []
+    assert client.get(f"/conversations/{conv['id']}/messages").json() == []
+
+
+def test_a_provider_failure_becomes_an_error_event_and_nothing_is_stored(api) -> None:
+    from tests.conftest import ProviderError
+
+    client, _, backend = api
+    client.put("/settings/api-key", json={"key": KEY_A})
+    cid = collection(client)
+    conv = client.post(f"/collections/{cid}/conversations", json={"first_question": "q"}).json()
+    backend.fail_with = ProviderError(503, "UNAVAILABLE", f"high demand ({KEY_A})")
+    res = client.post(f"/conversations/{conv['id']}/ask", json={"question": "Which documents?"})
+    assert res.status_code == 503
+    body = res.json()
+    assert "503" in body["message"] and KEY_A not in res.text
+    assert client.get(f"/conversations/{conv['id']}/messages").json() == []
+
+
+def test_the_key_cannot_change_while_a_question_runs(api) -> None:
+    client, services, _ = api
+    client.put("/settings/api-key", json={"key": KEY_A})
+    with services.keys.hold():
+        res = client.put("/settings/api-key", json={"key": KEY_B})
+        assert res.status_code == 409
+        assert client.delete("/settings/api-key").status_code == 409
+    assert client.get("/settings/api-key").json()["key_id"] == key_id(KEY_A)
+
+
+def test_asking_while_an_ingestion_job_runs_works(api) -> None:
+    client, _, _ = api
+    client.put("/settings/api-key", json={"key": KEY_A})
+    cid = collection(client)
+    doc = upload(client, cid, "lake_orvane_field_notes.md").json()
+    conv = client.post(f"/collections/{cid}/conversations", json={"first_question": "q"}).json()
+    res = client.post(f"/conversations/{conv['id']}/ask", json={"question": "Which documents?"})
+    assert res.status_code == 200 and sse_events(res.text)[-1][0] == "answer"
+    wait_ready(client, cid, doc["document_id"])
+
+
+def test_a_document_filter_outside_the_collection_is_refused(api) -> None:
+    client, _, _ = api
+    client.put("/settings/api-key", json={"key": KEY_A})
+    cid = collection(client)
+    conv = client.post(f"/collections/{cid}/conversations", json={"first_question": "q"}).json()
+    res = client.post(
+        f"/conversations/{conv['id']}/ask", json={"question": "q", "doc_ids": ["nope"]}
+    )
+    assert res.status_code == 422

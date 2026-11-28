@@ -25,7 +25,8 @@ Spends Gemini requests: state the maximum and ask first.
 - Retry pending summaries: `HF_HUB_OFFLINE=1 SELFRAG_MAX_LLM_RETRIES=0 uv run --env-file .env python scripts/retry_summaries.py`
 
 ## Rules
-- Never read, print or commit `.env`. The key comes only from the environment.
+- Never read, print or commit `.env`. The key comes from the environment or, in the running
+  app, from the UI key panel (memory only, D-066).
 - One phase per branch (`phase-N-name`); stop at the end of each phase for approval.
 - Give an estimated call count before any live eval or large job.
 - No new libraries or services without approval.

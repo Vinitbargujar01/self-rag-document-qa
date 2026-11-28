@@ -33,6 +33,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel
 
 from app.config import Settings, get_settings
+from app.keys import ApiKeys, redact
 
 log = logging.getLogger(__name__)
 
@@ -63,6 +64,19 @@ class RateLimitedError(RuntimeError):
 
 class ProviderUnavailableError(RateLimitedError):
     """The circuit breaker is open for this model: nothing was sent (no request spent)."""
+
+
+class NoApiKeyError(RuntimeError):
+    """No API key is set (UI or environment): nothing was sent (D-066)."""
+
+
+class ProviderRequestError(RuntimeError):
+    """The provider refused a request with a non-retryable error (app mode, D-066): the
+    message is Google's status and text with any key redacted; `provider_status` is its code."""
+
+    def __init__(self, message: str, provider_status: int | None) -> None:
+        super().__init__(message)
+        self.provider_status = provider_status
 
 
 class StructuredOutputError(ValueError):
@@ -201,8 +215,17 @@ class UsageStore:
                 error TEXT,
                 duration_ms INTEGER);
             CREATE INDEX IF NOT EXISTS llm_attempts_day ON llm_attempts (day_pt, model);
+            CREATE TABLE IF NOT EXISTS key_usage (
+                day TEXT NOT NULL, key_id TEXT NOT NULL, model TEXT NOT NULL,
+                requests INTEGER NOT NULL DEFAULT 0,
+                input_tokens INTEGER NOT NULL DEFAULT 0,
+                output_tokens INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (day, key_id, model));
             """
         )
+        columns = {r[1] for r in self._con.execute("PRAGMA table_info(llm_attempts)")}
+        if "key_id" not in columns:  # D-066: which key an attempt used (never the key)
+            self._con.execute("ALTER TABLE llm_attempts ADD COLUMN key_id TEXT")
 
     @staticmethod
     def today(now: datetime | None = None) -> str:
@@ -216,19 +239,44 @@ class UsageStore:
                 (self.today(), model, amount),
             )
 
-    def requests_today(self, model: str) -> int:
+    def _bump_key(self, counter: str, model: str, column: str, amount: int = 1) -> None:
         with self._lock:
-            row = self._con.execute(
-                "SELECT requests FROM usage WHERE day = ? AND model = ?", (self.today(), model)
-            ).fetchone()
+            self._con.execute(
+                f"INSERT INTO key_usage (day, key_id, model, {column}) VALUES (?, ?, ?, ?) "
+                f"ON CONFLICT (day, key_id, model) DO UPDATE SET {column} = {column} + "
+                f"excluded.{column}",
+                (self.today(), counter, model, amount),
+            )
+
+    def requests_today(self, model: str, counter: str | None = None) -> int:
+        """Requests sent today on one key: counter None is the environment key (D-066)."""
+        with self._lock:
+            if counter is None:
+                row = self._con.execute(
+                    "SELECT requests FROM usage WHERE day = ? AND model = ?", (self.today(), model)
+                ).fetchone()
+            else:
+                row = self._con.execute(
+                    "SELECT requests FROM key_usage WHERE day = ? AND key_id = ? AND model = ?",
+                    (self.today(), counter, model),
+                ).fetchone()
         return row[0] if row else 0
 
-    def record_request(self, model: str) -> None:
-        self._bump(model, "requests")
+    def record_request(self, model: str, counter: str | None = None) -> None:
+        if counter is None:
+            self._bump(model, "requests")
+        else:
+            self._bump_key(counter, model, "requests")
 
-    def record_tokens(self, model: str, input_tokens: int, output_tokens: int) -> None:
-        self._bump(model, "input_tokens", input_tokens)
-        self._bump(model, "output_tokens", output_tokens)
+    def record_tokens(
+        self, model: str, input_tokens: int, output_tokens: int, counter: str | None = None
+    ) -> None:
+        if counter is None:
+            self._bump(model, "input_tokens", input_tokens)
+            self._bump(model, "output_tokens", output_tokens)
+        else:
+            self._bump_key(counter, model, "input_tokens", input_tokens)
+            self._bump_key(counter, model, "output_tokens", output_tokens)
 
     def record_cache_hit(self, model: str) -> None:
         self._bump(model, "cache_hits")
@@ -238,6 +286,15 @@ class UsageStore:
             return self._con.execute(
                 "SELECT day, model, requests, input_tokens, output_tokens, cache_hits FROM usage "
                 "WHERE (? IS NULL OR day = ?) ORDER BY day, model",
+                (day, day),
+            ).fetchall()
+
+    def key_usage_rows(self, day: str | None = None) -> list[tuple]:
+        """(day, key_id, model, requests, input_tokens, output_tokens) for UI keys (D-066)."""
+        with self._lock:
+            return self._con.execute(
+                "SELECT day, key_id, model, requests, input_tokens, output_tokens FROM key_usage "
+                "WHERE (? IS NULL OR day = ?) ORDER BY day, key_id, model",
                 (day, day),
             ).fetchall()
 
@@ -303,32 +360,46 @@ class Backend(Protocol):
 
 
 class GeminiBackend:
-    """langchain-google-genai; reads GOOGLE_API_KEY from the environment at call time."""
+    """langchain-google-genai. Without `api_key` it reads GOOGLE_API_KEY from the environment
+    at call time; with one (D-066), that key is sent and its models are cached apart."""
 
     def __init__(self, timeout: float) -> None:
         self.timeout = timeout
-        self._models: dict[tuple[str, str], object] = {}
+        # (model, schema) for the environment key, as before; (key_id, model, schema) per key
+        self._models: dict[tuple, object] = {}
+        self._models_lock = threading.Lock()
 
-    def _runnable(self, model: str, schema: type[BaseModel], temperature: float):
+    def _runnable(self, model: str, schema: type[BaseModel], temperature: float, api_key=None):
         from langchain_google_genai import ChatGoogleGenerativeAI
 
-        key = (model, schema.__name__)
-        if key not in self._models:
+        from app.keys import key_id
+
+        if api_key is None:
+            key: tuple = (model, schema.__name__)
+        else:
+            key = (key_id(api_key.get_secret_value()), model, schema.__name__)
+        with self._models_lock:
+            cached = self._models.get(key)
+        if cached is None:
+            extra = {"google_api_key": api_key} if api_key is not None else {}
             llm = ChatGoogleGenerativeAI(
-                model=model, temperature=temperature, max_retries=0, timeout=self.timeout
-            )
-            self._models[key] = llm.with_structured_output(
+                model=model, temperature=temperature, max_retries=0, timeout=self.timeout,
+                **extra,
+            )  # fmt: skip
+            cached = llm.with_structured_output(
                 schema, method=self.output_mode(model), include_raw=True
             )
-        return self._models[key]
+            with self._models_lock:
+                self._models[key] = cached
+        return cached
 
     def output_mode(self, model: str) -> str:
         """The structured-output method sent for this model (logged per attempt, D-036)."""
         # Gemma on the Gemini API documents function calling, not JSON schema mode.
         return "function_calling" if model.startswith("gemma") else "json_schema"
 
-    def invoke_structured(self, model, schema, messages, temperature):
-        result = self._runnable(model, schema, temperature).invoke(messages)
+    def invoke_structured(self, model, schema, messages, temperature, api_key=None):
+        result = self._runnable(model, schema, temperature, api_key).invoke(messages)
         if result.get("parsing_error") or result.get("parsed") is None:
             raise StructuredOutputError(
                 f"structured output did not parse: {result.get('parsing_error')}"
@@ -375,7 +446,7 @@ def provider_error(exc: BaseException, limit: int = 300) -> str:
         "HTTP " + " ".join(str(x) for x in (code, status) if x) if code else type(source).__name__
     )
     text = re.sub(r"\s+", " ", str(message)).strip()
-    return f"{head}: {text}"[:limit]
+    return redact(f"{head}: {text}")[:limit]
 
 
 def is_retryable(exc: Exception) -> bool:
@@ -397,30 +468,37 @@ class LLMClient:
         backend: Backend,
         clock: Clock | None = None,
         on_wait: Callable[[WaitEvent], None] | None = None,
+        keys: ApiKeys | None = None,
     ) -> None:
+        self.keys = keys  # None: the backend reads the environment, as before D-066
         self.settings = settings
         self.usage = usage
         self.backend = backend
         self.clock = clock or RealClock()
         self.on_wait = on_wait
-        self._limiters: dict[str, RateLimiter] = {}
+        self._limiters: dict[tuple[str | None, str], RateLimiter] = {}
         self._limiters_lock = threading.Lock()
         self._semaphore = threading.BoundedSemaphore(settings.max_llm_concurrency)
         self._rng = random.Random(0)
-        self._open_until: dict[str, float] = {}  # circuit breaker per model
+        self._open_until: dict[tuple[str | None, str], float] = {}  # breaker per (key, model)
         self.requests_sent = 0  # this process, all models
         self.cache_hits = 0
 
     def model_for(self, role: Role) -> str:
         return getattr(self.settings, f"{role}_model")
 
-    def _limiter(self, model: str) -> RateLimiter:
+    def _limiter(self, model: str, counter: str | None = None) -> RateLimiter:
         with self._limiters_lock:
-            if model not in self._limiters:
+            if (counter, model) not in self._limiters:
                 rpm, tpm, _ = self.settings.model_limits[model]
                 rpm = max(1, rpm - self.settings.rate_limit_margin)  # D-041
-                self._limiters[model] = RateLimiter(model, rpm, tpm, self.clock)
-            return self._limiters[model]
+                self._limiters[(counter, model)] = RateLimiter(model, rpm, tpm, self.clock)
+            return self._limiters[(counter, model)]
+
+    def requests_today(self, model: str) -> int:
+        """Requests sent today on the active key (the environment counter without keys)."""
+        counter = self.keys.current().counter if self.keys is not None else None
+        return self.usage.requests_today(model, counter)
 
     def daily_budget(self, model: str) -> int:
         return int(self.settings.model_limits[model][2] * self.settings.daily_budget_fraction)
@@ -431,7 +509,9 @@ class LLMClient:
             for event in events:
                 self.on_wait(event)
 
-    def _attempt_logger(self, model: str, label: str, messages: Messages) -> Callable[..., None]:
+    def _attempt_logger(
+        self, model: str, label: str, messages: Messages, kid: str | None = None
+    ) -> Callable[..., None]:
         """A writer for this call's attempt-log rows (D-036). Best effort: never raises."""
         if not self.settings.llm_attempt_log_enabled:
             return lambda **_: None
@@ -443,6 +523,8 @@ class LLMClient:
             "output_mode": mode_of(model) if callable(mode_of) else "unknown",
             "input_chars": sum(len(text) for _, text in messages),
         }
+        if kid is not None:
+            common["key_id"] = kid
 
         def write(**fields) -> None:
             try:
@@ -463,7 +545,6 @@ class LLMClient:
         model = self.model_for(role)
         temperature = self.settings.temperature
         info = CallInfo(model=model, cached=False)
-        log_attempt = self._attempt_logger(model, label or role, messages)
         start = self.clock.time()
         key = cache_key(model, messages, temperature, schema, prompt_version)
         if self.settings.llm_cache_enabled:
@@ -475,7 +556,15 @@ class LLMClient:
                 info.cached, info.input_tokens, info.output_tokens = True, inp, out
                 return schema.model_validate_json(response), info
 
-        open_until = self._open_until.get(model, 0.0)
+        active = self.keys.current() if self.keys is not None else None
+        if active is not None and active.secret is None:
+            raise NoApiKeyError("no API key: add one in the app's key panel (nothing was sent)")
+        counter = active.counter if active is not None else None
+        log_attempt = self._attempt_logger(
+            model, label or role, messages, active.key_id if active is not None else None
+        )
+        call_key = {"api_key": active.secret} if active is not None else {}
+        open_until = self._open_until.get((counter, model), 0.0)
         if self.clock.time() < open_until:
             log_attempt(attempt=0, outcome="blocked", blocked="circuit", sent=0)
             raise ProviderUnavailableError(
@@ -486,21 +575,21 @@ class LLMClient:
         estimate = estimate_tokens(messages)
         delay = self.settings.backoff_base_seconds
         while True:
-            if self.usage.requests_today(model) >= budget:
+            if self.usage.requests_today(model, counter) >= budget:
                 log_attempt(attempt=0, outcome="blocked", blocked="budget", sent=0)
                 raise BudgetExceededError(
                     f"{model}: daily budget of {budget} requests reached "
                     "(resets at midnight Pacific time)"
                 )
-            self._wait(info, self._limiter(model).acquire(estimate))
+            self._wait(info, self._limiter(model, counter).acquire(estimate))
             info.attempts += 1
-            self.usage.record_request(model)  # counted when sent, even if it fails
+            self.usage.record_request(model, counter)  # counted when sent, even if it fails
             self.requests_sent += 1
             sent_at = self.clock.time()
             try:
                 with self._semaphore:
                     parsed, inp, out = self.backend.invoke_structured(
-                        model, schema, messages, temperature
+                        model, schema, messages, temperature, **call_key
                     )
                 log_attempt(
                     attempt=info.attempts,
@@ -522,7 +611,7 @@ class LLMClient:
                 )
                 if not is_retryable(exc) or info.attempts > self.settings.max_llm_retries:
                     if is_retryable(exc):
-                        self._open_until[model] = (
+                        self._open_until[(counter, model)] = (
                             self.clock.time() + self.settings.circuit_cooldown_seconds
                         )
                         error = RateLimitedError(
@@ -532,6 +621,11 @@ class LLMClient:
                         )
                         error.provider_error = provider_error(exc)
                         raise error from exc
+                    if self.keys is not None and not isinstance(exc, StructuredOutputError):
+                        # app mode: never pass on raw provider text (review fix 3)
+                        raise ProviderRequestError(
+                            provider_error(exc), provider_status(exc)
+                        ) from None
                     raise
                 wait = min(delay, self.settings.backoff_max_seconds)
                 wait *= 1 + self._rng.random() * 0.25  # jitter
@@ -543,8 +637,8 @@ class LLMClient:
                 delay *= 2
 
         if inp:
-            self._limiter(model).correct(estimate, inp)
-        self.usage.record_tokens(model, inp, out)
+            self._limiter(model, counter).correct(estimate, inp)
+        self.usage.record_tokens(model, inp, out, counter)
         info.input_tokens, info.output_tokens = inp, out
         info.duration_ms = (self.clock.time() - start) * 1000
         info.shadow_cost_usd = (
@@ -567,6 +661,6 @@ def get_llm_client() -> LLMClient:
         if _client is None:
             s = get_settings()
             _client = LLMClient(
-                s, UsageStore(s.storage_dir / "llm.sqlite"), GeminiBackend(s.llm_timeout_seconds)
+                s, UsageStore(s.usage_db_path), GeminiBackend(s.llm_timeout_seconds)
             )
         return _client

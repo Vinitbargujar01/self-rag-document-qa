@@ -138,3 +138,31 @@ def test_condense_role_is_flash_lite_and_validated() -> None:  # D-012, D-064
     assert "condense_model" in ROLE_MODEL_FIELDS
     with pytest.raises(ValidationError):
         Settings(condense_model=s.blocked_models[0])
+
+
+def test_usage_store_stays_in_storage_when_the_app_folder_moves(monkeypatch) -> None:
+    """D-066: the app's data moves to /appdata, the daily counter and cache do not."""
+    from app.config import PROJECT_ROOT
+
+    assert Settings().usage_db_path == PROJECT_ROOT / "storage" / "llm.sqlite"
+    monkeypatch.setenv("SELFRAG_STORAGE_DIR", "/tmp/elsewhere")
+    get_settings.cache_clear()
+    try:
+        s = get_settings()
+        assert s.usage_db_path == PROJECT_ROOT / "storage" / "llm.sqlite"
+    finally:
+        get_settings.cache_clear()
+
+
+def test_get_llm_client_uses_usage_db_path(monkeypatch, tmp_path) -> None:
+    import app.llm as llm_module
+
+    monkeypatch.setenv("SELFRAG_USAGE_DB_PATH", str(tmp_path / "u.sqlite"))
+    get_settings.cache_clear()
+    monkeypatch.setattr(llm_module, "_client", None)
+    try:
+        llm_module.get_llm_client()
+        assert (tmp_path / "u.sqlite").exists()
+    finally:
+        monkeypatch.setattr(llm_module, "_client", None)
+        get_settings.cache_clear()

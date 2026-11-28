@@ -65,3 +65,40 @@ def test_deleting_a_document_keeps_chats_and_marks_citations(service) -> None:
     assert user.content == "Did revenue rise?" and kept.content == answer.content
     assert kept.citations == [{**cite, "quote": "", "deleted": True}]
     assert service.db.count_document_rows(gone.document_id) == dict.fromkeys(DOCUMENT_TABLES, 0)
+
+
+def test_a_delete_during_a_running_job_leaves_nothing_behind(settings, tokenizer, fake_llm):
+    """Phase 6 (D-066): the API lets a delete arrive while the document's job runs. The job
+    must not write vectors or keyword rows for a document that is gone (found in the Task 7
+    smoke test: one orphan vector, which makes every later search raise)."""
+    import threading
+    import time
+
+    from tests.conftest import make_service
+
+    paused, deleting = threading.Event(), threading.Event()
+
+    def after_step(document_id, step):
+        if step == "chunked":
+            paused.set()
+            deleting.wait(2)
+            time.sleep(0.2)  # the delete thread is now inside delete_document (or waiting)
+
+    svc = make_service(settings, tokenizer, fake_llm, after_step=after_step, auto_summarize=False)
+    cid = svc.create_collection("local", "c")
+    doc = svc.upload("local", cid, "p.txt", corpus_bytes("px114_maintenance_log.txt")).document_id
+    job = threading.Thread(target=lambda: svc.run_job(doc))
+    job.start()
+    assert paused.wait(10)
+
+    def delete():
+        deleting.set()
+        svc.delete_document("local", doc)
+
+    deleter = threading.Thread(target=delete)
+    deleter.start()
+    job.join(30)
+    deleter.join(30)
+    assert svc.db.count_document_rows(doc) == dict.fromkeys(DOCUMENT_TABLES, 0)
+    assert svc.vectors.count("local", cid, doc) == 0
+    assert svc.db.one("SELECT 1 FROM chunks_fts WHERE document_id = ?", (doc,)) is None

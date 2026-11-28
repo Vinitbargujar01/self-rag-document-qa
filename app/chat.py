@@ -9,7 +9,7 @@ gone from relevant_docs). The caller builds the graph with condense_on_error="co
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
 from app.config import Settings
@@ -92,6 +92,23 @@ class ChatService:
         question: str,
         doc_ids: list[str] | None = None,
     ) -> ChatReply:
+        """The whole question at once: `ask_stream` read to the end."""
+        reply = None
+        for kind, payload in self.ask_stream(owner_id, conversation_id, question, doc_ids):
+            if kind == "reply":
+                reply = payload
+        assert reply is not None
+        return reply
+
+    def ask_stream(
+        self,
+        owner_id: str,
+        conversation_id: str,
+        question: str,
+        doc_ids: list[str] | None = None,
+    ) -> Iterator[tuple[str, dict | ChatReply]]:
+        """Phase 6 (D-066): yields ("trace", entry) as each node finishes, then ("reply",
+        ChatReply) once both turns are stored. An error raises and stores nothing (rule 3)."""
         conv = self.store.conversation(owner_id, conversation_id)  # refuses another owner's
         collection_id = conv["collection_id"]
         if doc_ids is not None:
@@ -106,15 +123,21 @@ class ChatService:
             max_exchanges=self.settings.chat_history_turns,
             max_chars=self.settings.chat_turn_max_chars,
         )
-        out = self.graph.invoke(
-            initial_state(
-                question,
-                owner_id=owner_id,
-                collection_id=collection_id,
-                doc_ids=doc_ids,
-                chat_history=window,
-            )  # fmt: skip
+        start = initial_state(
+            question,
+            owner_id=owner_id,
+            collection_id=collection_id,
+            doc_ids=doc_ids,
+            chat_history=window,
         )
+        out: GraphState = start
+        sent = 0
+        for state in self.graph.stream(start, stream_mode="values"):
+            out = state
+            entries = state.get("trace") or []
+            for entry in entries[sent:]:
+                yield "trace", dict(entry)
+            sent = len(entries)
         standalone = out.get("standalone_question") or question
         citations = citations_from(out, owner_id, self.lookup)
         trace = [dict(e) for e in out.get("trace") or []]
@@ -132,13 +155,16 @@ class ChatService:
                 trace=trace,
             ),  # fmt: skip
         )
-        return ChatReply(
-            conversation_id,
-            answer,
-            out.get("answer_kind"),
-            out.get("confidence"),
-            citations,
-            standalone,
-            trace,
-            out.get("llm_calls", 0),
+        yield (
+            "reply",
+            ChatReply(
+                conversation_id,
+                answer,
+                out.get("answer_kind"),
+                out.get("confidence"),
+                citations,
+                standalone,
+                trace,
+                out.get("llm_calls", 0),
+            ),
         )

@@ -12,7 +12,7 @@ Scale: up to 50 documents per collection
 Users: just me, running locally
 My machine: Mac (macOS), no dedicated GPU assumed
 My experience: comfortable with Python basics, new to LangGraph and RAG evaluation
-Budget: free only. Use free tiers and local models; tell me before anything that could cost money
+Budget: free only. Use free tiers and local models; tell me before anything that could cost money. A purchased key may be used; the same per-key daily cap, rate pacing and per-question call limit apply.
 Web search fallback: no
 </inputs>
 
@@ -132,7 +132,7 @@ Before coding a phase, explain its goal in five sentences or fewer. Define each 
 </learning_mode>
 
 <limits>
-- No secrets in code. Provide .env.example and a .gitignore that excludes .env and storage. I create .env myself. Never read, print or commit .env; the app reads the key from the environment at runtime.
+- No secrets in code. Provide .env.example and a .gitignore that excludes .env and storage. I create .env myself. Never read, print or commit .env; the app reads the key from the environment at runtime. In Phase 6 the owner may also enter a key in the UI. The API holds it in process memory only (never on disk, in logs, traces, the database or git), checks it with a model listing before use, and counts requests per key with the same daily cap.
 - Tell me the estimated cost before any paid job that is large or repeated (evaluation, embedding a big file, web search).
 - No libraries, services or abstractions beyond this spec without my approval.
 - Free-tier constraints: expect rate limits. Retry with exponential backoff, keep a low concurrency limit for parallel grading, keep the per-question LLM call cap configurable and low, and show me in the trace whenever a rate limit slows a request. Free-tier content may be used by the provider, so the benchmark uses only synthetic documents.

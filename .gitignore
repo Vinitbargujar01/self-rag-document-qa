@@ -5,6 +5,8 @@
 
 # runtime data
 /storage/
+# Phase 6 app data (D-066)
+/appdata/
 eval/results/*
 !eval/results/.gitkeep
 *.sqlite
