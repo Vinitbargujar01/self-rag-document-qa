@@ -127,7 +127,27 @@ a valid referent; the label wrongly banned it. The owner decided after the resul
 label and re-score the saved rows (as D-060 did for RW04); both numbers are kept
 (`phase5_condense_cases.measured.jsonl`). The condense prompt was not changed.
 
-**Demo (F01 to F04, conversation):** not run yet; needs a separate yes, `--max-flash 95`.
+**Demo, 2026-11-28 08:36 to 08:38 PT** (owner ran it in Terminal, `--max-flash 95`): 36
+flash-lite requests, 0 failures (Phase 5 total 61 of 120; day 216 of 450); the cases sent 0
+(already done); storage and the report summary unchanged.
+
+| id | typed question -> standalone question | answer | expected |
+|---|---|---|---|
+| F01 | "And what should I do about it?" -> "And what should I do about error E-47?" | check that the supply valve is fully open | ✅ |
+| F02 | "How often should that part normally be replaced?" -> "How often should the membrane normally be replaced?" | every 24 months, or earlier if E-52 appears | ✅ (Phase 4: "not covered") |
+| F03 | "How many employees did he thank in his letter?" -> "...did Idris Calloway thank..." | 312 employees | ✅ |
+| F04 | "And the lowest?" -> "Which sampling site had the lowest nitrate level?" | Site S1, 0.9 mg/L | ✅ |
+| M01 | (no history) | Idris Calloway is the CEO | ✅ |
+| M02 | "How many employees did he thank in his letter?" -> "...did Idris Calloway thank..." | 312 employees | ✅ |
+| M03 | "Since when has he been in that role?" -> "...Idris Calloway been in the role of Chief Executive Officer of Velmora Dynamics?" | since 2021 | ✅ |
+
+- All 7 verified; confidence medium for 6, high for F02 (from the chunks cited, D-058).
+- LLM calls: 6 per follow-up (condense + 5), 5 without history (D-040 median <= 6); no rewrite
+  or revision. M02's standalone question equalled F03's, so its last 5 calls came from the
+  cache: the conversation sent 12, not 17.
+- M02 and M03 resolved "he" and "that role" from M01's own stored, verified answer.
+- hit@5 on F01 to F04, same retriever, 0 requests: standalone 4/4, typed 3/4. (The baseline's
+  4/7 covered F01 to F07 with the Phase 2 retriever: not directly comparable.)
 F05, F06 and F07 are held back (D-048) and are not run in Phase 5.
 
 ## Owner approval
