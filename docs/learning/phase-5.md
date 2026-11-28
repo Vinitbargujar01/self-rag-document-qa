@@ -151,4 +151,6 @@ flash-lite requests, 0 failures (Phase 5 total 61 of 120; day 216 of 450); the c
 F05, F06 and F07 are held back (D-048) and are not run in Phase 5.
 
 ## Owner approval
-_Pending._
+**Phase 5 approved 2026-11-28** (owner, direct yes; D-065) and merged into `main` with `--no-ff`.
+The 3 checkpoint questions were answered by Claude Code at the owner's request, not by the owner
+(as in D-057 and D-059); the answers are in the chat of 2026-11-28.
