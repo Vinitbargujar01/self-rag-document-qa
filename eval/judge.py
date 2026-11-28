@@ -9,7 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.llm import Messages
-from app.prompts import JUDGE_SYSTEM, JUDGE_USER
+from app.prompts import JUDGE2_SYSTEM, JUDGE2_USER, JUDGE_SYSTEM, JUDGE_USER
 from eval.schema import GoldenQuestion
 
 
@@ -44,3 +44,16 @@ def judge_messages(question: GoldenQuestion, answer: str) -> Messages:
         answer=answer,
     )
     return [("system", JUDGE_SYSTEM), ("human", human)]
+
+
+def judge2_messages(question: GoldenQuestion, answer: str) -> Messages:
+    """judge-2 (stage 4.2, D-052): judge-1's inputs plus the question type (the T02 fix)."""
+    human = JUDGE2_USER.format(
+        question_type=question.type,
+        question=question.question,
+        expected_answer=question.expected_answer,
+        expected_behavior=question.expected_behavior or "none",
+        rubric=format_rubric(question),
+        answer=answer,
+    )
+    return [("system", JUDGE2_SYSTEM), ("human", human)]

@@ -1,0 +1,61 @@
+{
+  "seed": 20261127,
+  "holdout": {
+    "answerable": [
+      "A03",
+      "A17",
+      "P12"
+    ],
+    "unanswerable": [
+      "U02",
+      "U03",
+      "S01"
+    ],
+    "trap": [
+      "T01",
+      "T02",
+      "T03"
+    ],
+    "overview": [
+      "O01",
+      "O02",
+      "O05"
+    ],
+    "comparison": [
+      "C01",
+      "C06",
+      "C07"
+    ],
+    "follow_up": [
+      "F05",
+      "F06",
+      "F07"
+    ]
+  },
+  "demo": {
+    "answerable": [
+      "A22",
+      "P11"
+    ],
+    "unanswerable": [
+      "U04",
+      "U06"
+    ],
+    "trap": [
+      "T04",
+      "T07"
+    ],
+    "overview": [
+      "O03",
+      "O04"
+    ],
+    "comparison": [
+      "C02",
+      "C03"
+    ],
+    "follow_up": [
+      "F02",
+      "F03"
+    ]
+  }
+}

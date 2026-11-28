@@ -68,3 +68,35 @@ One line per concept, added in the phase where it first appears.
 - **Context budget:** a maximum number of tokens of retrieved text passed on; here counted in BGE tokens, not Gemini tokens.
 - **MRR@k:** the mean of 1/rank of the first correct chunk within the top k, and 0 when none is in the top k.
 - **MMR (maximal marginal relevance):** picks chunks that are relevant but not near-copies of chunks already picked.
+
+## Phase 4
+- **Graph state:** the shared dictionary every node reads and updates; here a TypedDict with `total=False`, so every field is optional.
+- **Node:** one small function in the graph: it gets the state and returns only the fields it changes (a partial update).
+- **Reducer:** how LangGraph merges a node's update into a field; `trace` uses `operator.add`, so new entries are appended instead of replacing the list.
+- **Conditional edge:** an edge whose next node is chosen at run time by a routing function (`route_after_<node>`) that returns a label.
+- **Compiled graph:** the runnable object `StateGraph.compile()` returns; built once and reused for every question.
+- **Intent:** what kind of request a question is (chat, lookup, overview, comparison); it decides which path the graph takes.
+- **Per-pass vs global field:** per-pass fields belong to one retrieval pass and are cleared before a rewrite; global fields live for the whole question.
+- **Grader case:** a labeled example (input plus the expected decision) used to measure one grader's accuracy.
+- **Trace entry:** one record per node run: node, decision, reason, time, tokens and cost, shown to the user.
+- **List-wise (batched) grading:** one LLM call judges a whole list of chunks and returns one decision per chunk.
+- **Per-chunk grading:** one LLM call per chunk; the calls can run side by side.
+- **Thread pool:** a fixed number of worker threads that run tasks side by side; here it runs per-chunk grading calls, 2 at a time.
+- **Parse rate:** the share of calls whose structured output could be read into the expected schema.
+- **Recall (of relevant chunks):** of the chunks that really are relevant, the share the grader kept.
+- **Tag escaping:** rewriting tag-like text inside a document (`</document>` becomes `&lt;/document>`) so it can't end or fake the tag around it.
+- **Structured statement:** one claim of an answer plus the chunk tags and exact quotes that back it.
+- **Rendering in code:** the program, not the model, builds the answer text and its citations from the structured output, so every citation can be checked.
+- **Unverified answer:** an answer produced before the support check (IsSUP) has passed it; it is never shown as verified (rule 3).
+- **Cache peek:** reading a cached LLM answer without sending a request, so a dry run knows the next prompt exactly.
+- **Code check:** a deterministic test that needs no model, here: is the cited tag real and is the quote really in that chunk.
+- **Claim-level support:** each claim is judged against the passages it cites, not the answer as a whole.
+- **Verified statement:** a statement that passed both the code check and the LLM support check; only these are shown.
+- **Revision loop:** fix the unsupported claims, then check the answer again, at most twice per question.
+- **Usefulness check:** whether the verified answer actually addresses what the question asked.
+- **Rewrite loop:** when a pass finds nothing relevant, supported or useful, write a new search query and try again, at most twice per question.
+- **Fallback:** the last step when the caps are reached: show only what was verified, or say clearly that nothing was found.
+- **Not-found message:** a fixed answer that says the documents did not answer the question and lists what was searched.
+- **Summary match:** choosing which stored document summary an overview question is about, by comparing embeddings in code.
+- **Query splitting:** turning a comparison question into one smaller question per thing being compared.
+- **Sub-question:** one of those smaller questions; each is searched on its own and the results are merged.

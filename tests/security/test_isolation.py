@@ -78,3 +78,30 @@ def test_baseline_retrieval_never_returns_other_owner_chunks(two_owners, tmp_pat
     retriever = open_retriever(storage, tmp_path / "copy-b", "bob", b_col, FakeEmbedder())
     hits = retriever.search("bob", b_col, "Velmora revenue Halcyon", k=50)
     assert hits and all(c.owner_id == "bob" and c.collection_id == b_col for c, _ in hits)
+
+
+# ------------------------------------------- doc_ids filter in search (4.8, D-051, D-060)
+
+
+def test_doc_ids_filter_and_owner(service) -> None:
+    from app.retrieval.hybrid import HybridRetriever
+    from app.retrieval.keyword import KeywordRetriever
+    from app.retrieval.naive import NaiveRetriever, load_chunks
+    from tests.conftest import build_index
+
+    names = ["velmora_annual_report_2025.pdf", "px114_maintenance_log.txt"]
+    a_col, a_ids = build_index(service, "alice", names)
+    build_index(service, "bob", names)
+    con = service.db._con
+    chunks = load_chunks(con, "alice", a_col)
+    vector = NaiveRetriever(service.vectors, chunks, service.embedder)
+    keyword = KeywordRetriever(con, chunks)
+    hybrid = HybridRetriever(vector, keyword, candidates=25, rrf_k=60)
+    query = "PX-114 capacity plant maintenance"
+    report = a_ids["velmora_annual_report_2025.pdf"]
+    for retriever in (vector, keyword, hybrid):
+        hits = retriever.search("alice", a_col, query, 10, doc_ids=[report])
+        assert hits and {c.document_id for c, _ in hits} == {report}, retriever
+        assert {c.owner_id for c, _ in hits} == {"alice"}
+        everything = retriever.search("alice", a_col, query, 10, doc_ids=None)
+        assert {c.document_id for c, _ in everything} == set(a_ids.values()), retriever

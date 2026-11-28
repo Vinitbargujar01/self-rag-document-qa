@@ -5,16 +5,79 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
 
 ## RESUME HERE
 - **Open item for the Phase 4 plan and Phase 7 (2026-11-27):** hybrid retrieval can bury a passage that only vector search finds, on paraphrased questions (in the top 5: vector 10/12, hybrid 7/12 on 12 hand-written probes). Details, table and limits: "Open items" in [learning/phase-3.md](learning/phase-3.md). No code or default changed.
-- **Phase 3 (retrieval) on branch `phase-3-retrieval`, 2026-11-27:** steps 0 to 9 done,
-  nothing committed, not merged; 0 Gemini requests. Results table:
-  [learning/phase-3.md](learning/phase-3.md); decisions D-044 to D-046. Winner and new
-  defaults: **hybrid + neighbor expansion + 3000-token budget, no reranker** (hit@5 72/75,
-  MRR@5 0.8811, all-facts in context 70/75; baseline 68/75, 0.8087, 64/75). The reranker was
-  tried and rejected (model downloaded to `~/.cache/huggingface`, commit `2cfc18c9`). The
-  Phase 2 baseline pins its own settings and its prompt hash. 580 tests pass. **Next:** the
-  owner answers the 3 checkpoint questions in the phase report, reviews the staged list,
-  approves the commit, then approves the phase for a `--no-ff` merge into main. Open item for Phase 4: confidence
-  needs a signal other than rerank scores.
+- **Phase 3 (retrieval) is merged into `main`** (merge commit `727b097`, `--no-ff`,
+  2026-11-27; branch commit `2b44f98`; docs follow-up merged as `fcf8bce`). 0 Gemini
+  requests. Results table: [learning/phase-3.md](learning/phase-3.md); decisions D-044 to
+  D-046. Defaults: **hybrid + neighbor expansion + 3000-token budget, no reranker** (hit@5
+  72/75, MRR@5 0.8811, all-facts in context 70/75; baseline 68/75, 0.8087, 64/75). The
+  reranker was tried and rejected (model in `~/.cache/huggingface`, commit `2cfc18c9`). The
+  Phase 2 baseline pins its own settings and its prompt hash. Open item for Phase 4:
+  confidence needs a signal other than rerank scores.
+- **Next: Phase 4 (Self-RAG graph)**, branch `phase-4-graph` (created 2026-11-27 from
+  `fcf8bce`). Step 0 done (0a, 0b, 0c, 0d); committed `a618b5c`.
+- **Stage 4.1 (2026-11-27): done.** Offline code committed as `d14d01b` (state,
+  analyze_query, chat from the database, compiled graph, routing; D-051 owner-approved; prompt
+  `analyze-2`; 28 grader cases in `tests/graders/analyze_query.jsonl`). **Live run 2026-11-27
+  06:28 to 06:31 PT:** 40/40 flash-lite requests ok, 0 failures, 0 cache hits (`usage.py
+  --attempts`); grader cases 28/28 correct, document questions labelled chat 0; demo 12/12
+  intents correct, LLM calls per question median 1, max 1. Results in
+  `eval/results/phase4_1_cases.jsonl` and `phase4_1_demo.jsonl` (ignored). Never re-run it.
+  The D-049 group report for {4.1 to 4.3} comes after 4.3.
+- **Stage 4.2 (2026-11-27): offline code committed `b3bb8ba`; live run partly done (D-053).**
+  Flash-lite 18/18 ok: batched IsREL 24/25, recall 7/8, 0 false positives (miss IR07; 22/22
+  without IR04, IR07, IR12); demo LLM calls median 2, max 2, zero relevant on U04, U06, T07,
+  fact chunk kept 9 of 10. Batched results are final, never re-run. Gemma per-chunk stopped
+  at `failures_in_a_row` after 4 requests (IR02 ok; IR01, IR03, IR04 503); judge test not
+  started. Option A: judge-1 removed from 4.2; D-022 uses judge-2 only; Gemma stage maximum
+  45 (4 sent, 34 left: 24 per-chunk + 10 judge-2). Dry run: flash-lite 0, Gemma 34 to send.
+  **Resume run 2026-11-27 11:03 PT (D-054):** 3 Gemma requests (IR01 ok; IR03, IR04 503),
+  stopped at `failures_in_a_row`; judge-2 not started; Gemma in 4.2: 7 of 45. **4.2 closed by
+  D-054:** batched flash-lite stays the IsREL default (D-052 rule); the D-022 judge test moves
+  to Phase 7; 4.3 to 4.7 get two grouped live runs ({4.3, 4.4}, {4.5 to 4.7}); every Phase 4
+  node uses flash-lite; 4.9 (web) dropped.
+- **Stage 4.3 (2026-11-28): done.** Offline code `d4ede0e` (D-055 live runs follow the D-049
+  groups; D-056 design: generate_from_context, prompt `generate-1`, answer rendered in code,
+  new per-pass field `not_covered`). **Live run 2026-11-27 11:46 PT:** 9 of 9 flash-lite ok,
+  24 cached; source validity 28/28, 0 unknown tags; LLM calls median 3, max 3; no call on
+  U04, U06, T07. Never re-run it (`eval/results/phase4_3_demo.jsonl`).
+- **Group {4.1 to 4.3} approved 2026-11-28** (D-057; report [learning/phase-4.md](learning/phase-4.md);
+  checkpoints answered by Claude Code at the owner's request).
+- **Group {4.4, 4.5, 4.6} (2026-11-28): offline code done, not committed** (plan approved,
+  `docs/plans/phase-4-group-2.md`, D-058; executed with superpowers:executing-plans). is_sup
+  (code check + strict call), revise_answer, is_use + confidence, full graph with the cap and
+  call limit, injection test, 25 IsSUP + 25 IsUSE cases (8 flagged). 880 tests pass, ruff
+  clean, spec OK. Dry run: cases 25 + 25, demo exact 8 + worst 40 = at most 98 of 104.
+  **Owner reviewed the 8 flagged cases 2026-11-28: all labels agreed** (SUP01, SUP03, SUP09,
+  SUP10, SUP19, USE07, USE13, USE14; D-057). One group commit (not three: shared files). One
+  fresh code review (superpowers:requesting-code-review, owner exception) before the commit:
+  verdict "with fixes"; 1 critical + 3 important fixed test first, 7 minor deferred (ledger).
+  Committed `8e7ee2a`. **Live run 2026-11-27 12:49 to 12:53 PT:** 60 flash-lite, 0 failures;
+  IsSUP cases 24/25 (SUP16 lenient), IsUSE 25/25, gate passed; demo fully 8, no support 4,
+  revised 0, useful 8/8, LLM calls median 5, max 5. Never re-run it. Report: group 2 in
+  [learning/phase-4.md](learning/phase-4.md). **Group {4.4 to 4.6} approved 2026-11-28** (D-059;
+  checkpoints answered by Claude Code at the owner's request). **Next:** plan group {4.7, 4.8}
+  when the owner asks (open: confidence after the cap, T07, F02-style answers, report summary).
+  Open for 4.7: T07 got 0 of 5 relevant, including both chunks that disprove its premise.
+  Open: `doc_ids` filter in retrieve by 4.8; `build_retriever` to `app/retrieval/` before Phase 6.
+- **Group {4.7, 4.8} (2026-11-28): offline code done, not committed** (plan approved in plan
+  mode, `docs/plans/phase-4-group-3.md`, D-060; executed with superpowers:executing-plans by
+  owner exception). rewrite_question + fallback + 4.7 routing, IsREL v2 (`isrel-batch-2`,
+  premise rule, setting `isrel_prompt=2`), doc_ids filter in every retriever, overview path
+  (summaries picked by local BGE; thresholds 0.57 / 0.06 tuned offline on 12 probes, 12/12),
+  comparison path (`split_comparison`, prompt `split-1`), T04 de-dup, best-pass rule.
+  976 tests pass, ruff clean, spec OK. **Dry run (0 requests):** IsREL 7 + split 20 + rewrite
+  10 + demo capped 100 = at most 137 (analyze cached 12). Plus the report summary retry: 1.
+  Committed `c5c4e33` (SP07 also accepts "Day 1"/"Day 2", D-060). **Report summary retried
+  2026-11-28 00:4x PT: done, 1 request** (day 1 of 450). Dry run after it: at most 137.
+  **Live cases 00:48-00:52 PT (owner ran it):** 38 requests, 0 failures; IsREL v2 24/25, FP 0,
+  premise 3/3; splitter 20/20; rewrite 7/10 measured -> 8/10 after the RW04 scorer fix (owner
+  decision, D-060); gate passes. **Demo 15:13 PT:** 11 of 12 ran (F02 503, skipped, D-043), 40
+  requests; verified 8, not found 3 (U04, U06 correct; T07 half fixed: IsREL kept the chunks, the
+  generator wrote an uncited statement). Report: group 3 + Phase 4 summary in
+  [learning/phase-4.md](learning/phase-4.md). **Phase 4 approved 2026-11-28 (D-061)** and merged into `main`
+  (`--no-ff`). **Next: Phase 5 (memory: chat history and follow-up condensing)**, planned when
+  the owner asks. Open items: T07 premise correction in generation; revision loop live;
+  overview thresholds (Phase 7); `build_retriever` to `app/retrieval/` before Phase 6.
 - *Phase 2 notes below.* Phase 2 was merged into `main` (`a4b3761`) before Phase 3 started.
 - **Phase 2 status (2026-11-26 PT, end of day):** all 83 golden questions answered and judged;
   scored offline with `scripts/run_baseline.py --stage score` (self-judged pass 69/83, hit@5

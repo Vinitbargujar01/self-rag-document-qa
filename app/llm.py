@@ -36,7 +36,9 @@ from app.config import Settings, get_settings
 
 log = logging.getLogger(__name__)
 
-Role = Literal["analyze", "isrel", "generator", "issup", "isuse", "rewrite", "summarizer", "judge"]
+Role = Literal[
+    "analyze", "isrel", "generator", "issup", "isuse", "rewrite", "splitter", "summarizer", "judge"
+]
 Messages = list[tuple[str, str]]  # [("system" | "human", text), ...]
 T = TypeVar("T", bound=BaseModel)
 PACIFIC = ZoneInfo("America/Los_Angeles")
@@ -52,6 +54,11 @@ class RateLimitedError(RuntimeError):
 
 class ProviderUnavailableError(RateLimitedError):
     """The circuit breaker is open for this model: nothing was sent (no request spent)."""
+
+
+class StructuredOutputError(ValueError):
+    """The provider answered, but its structured output did not parse (a request was spent).
+    Never retried and never opens the breaker; 4.2 runners record it as a result (D-052)."""
 
 
 @dataclass
@@ -314,7 +321,9 @@ class GeminiBackend:
     def invoke_structured(self, model, schema, messages, temperature):
         result = self._runnable(model, schema, temperature).invoke(messages)
         if result.get("parsing_error") or result.get("parsed") is None:
-            raise ValueError(f"structured output did not parse: {result.get('parsing_error')}")
+            raise StructuredOutputError(
+                f"structured output did not parse: {result.get('parsing_error')}"
+            )
         usage = getattr(result["raw"], "usage_metadata", None) or {}
         return (
             result["parsed"],

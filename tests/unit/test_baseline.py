@@ -61,7 +61,7 @@ class SpyRetriever:
         self.inner = retriever_of()
         self.calls: list[tuple[str, int]] = []
 
-    def search(self, owner_id, collection_id, query, k):
+    def search(self, owner_id, collection_id, query, k, doc_ids=None):
         self.calls.append((query, k))
         return self.inner.search(owner_id, collection_id, query, k)
 

@@ -33,6 +33,7 @@ class Settings(BaseModel):
     issup_model: str = "gemini-3.5-flash-lite"  # rule 16: may differ from the generator
     isuse_model: str = "gemini-3.5-flash-lite"
     rewrite_model: str = "gemini-3.5-flash-lite"
+    splitter_model: str = "gemini-3.5-flash-lite"  # comparison split (4.8, D-060)
     summarizer_model: str = "gemini-3.5-flash-lite"
     judge_model: str = "gemini-3.5-flash-lite"  # D-022: gemma-4-31b-it if it passes 4.2
     temperature: float = 0.0
@@ -102,10 +103,12 @@ class Settings(BaseModel):
     summary_budget_reserve: int = 50  # automatic retries never use the last 50 daily requests
 
     # --- retrieval ---
-    # Defaults = the Phase 3 winner, hybrid_expand_budget (D-046). The Phase 2 baseline
-    # pins its own settings (eval/baseline_run.py BASELINE_RETRIEVAL).
+    # Defaults = hybrid_kw4_expand_budget: the Phase 3 winner (D-046) with a keyword pool
+    # of 4 (D-047). The Phase 2 baseline pins its own settings (eval/baseline_run.py
+    # BASELINE_RETRIEVAL).
     retrieval_mode: Literal["vector", "keyword", "hybrid"] = "hybrid"
     hybrid_candidates: int = 25  # rerank pool (spec: 20 to 30)
+    fts_candidates: int = 4  # keyword pool in hybrid = final k - 1 (D-047)
     rerank_keep: int = 5  # spec: keep 4 to 6
     rrf_k: int = 60
     reranker: Literal["cross_encoder", "none"] = "none"  # tried and rejected (D-046)
@@ -133,6 +136,15 @@ class Settings(BaseModel):
     max_llm_calls_per_question: int = 20
     recursion_limit: int = 50  # safety net only
     web_search_enabled: bool = False
+
+    isrel_prompt: Literal[1, 2] = 2  # IsREL v2 adds the premise rule (D-060); 1 if the gate fails
+
+    # --- overview and comparison paths (stage 4.8, D-060) ---
+    max_comparison_targets: int = 4
+    comparison_k: int = 3  # chunks kept per comparison sub-question
+    overview_sentences_per_doc: int = 5  # collection-level overview
+    overview_min_score: float = 0.57  # tuned offline on 12 probes, 12/12 (range 0.56-0.58)
+    overview_margin: float = 0.06  # tuned offline (range 0.040-0.080), eval/overview_tune.py
 
     # --- confidence thresholds per reranker (set from the benchmark in Phase 7) ---
     confidence_strong_score: dict[str, float] = Field(
@@ -176,6 +188,7 @@ ROLE_MODEL_FIELDS = (
     "issup_model",
     "isuse_model",
     "rewrite_model",
+    "splitter_model",
     "summarizer_model",
     "judge_model",
 )

@@ -52,7 +52,7 @@ class Fixed:
         self.ids = ids
         self.calls: list[tuple[str, int]] = []
 
-    def search(self, owner_id, collection_id, query, k):
+    def search(self, owner_id, collection_id, query, k, doc_ids=None):
         self.calls.append((query, k))
         return [(rec(i), 1.0) for i in self.ids[:k]]
 
@@ -70,3 +70,41 @@ def test_hybrid_asks_both_for_the_candidate_pool_and_returns_top_k_fused() -> No
 def test_hybrid_with_no_keyword_hits_is_the_vector_order() -> None:
     hybrid = HybridRetriever(Fixed(["a", "b"]), Fixed([]), candidates=25, rrf_k=60)
     assert [c.chunk_id for c, _ in hybrid.search("local", "c1", "q", 5)] == ["a", "b"]
+
+
+# ------------------------------------------------- step 0a: keyword pool = 4 (D-047)
+
+
+def test_hybrid_asks_keyword_search_for_its_own_pool() -> None:
+    vector, keyword = Fixed(["a", "b", "c"]), Fixed(["c", "d", "e", "f", "g"])
+    hybrid = HybridRetriever(vector, keyword, candidates=25, rrf_k=60, keyword_candidates=4)
+    hybrid.search("local", "c1", "q", 5)
+    assert vector.calls == [("q", 25)] and keyword.calls == [("q", 4)]
+
+
+def fused_rank(vector: list[str], keyword: list[str], item: str) -> int:
+    ids = [i for i, _ in rrf([vector, keyword], k=60)]
+    return ids.index(item) + 1
+
+
+def test_keyword_pool_of_4_keeps_either_rank_1_chunk_in_the_top_5() -> None:
+    # The guarantee: at most 4 chunks can be in both lists, and only those can beat a
+    # single-list rank-1 vote (1/61); a keyword rank-1 vote ties with vector rank 1 and
+    # vector wins ties. 59 ids = the benchmark collection's size.
+    import random
+
+    for seed in range(2000):
+        rnd = random.Random(seed)
+        ids = [f"c{i}" for i in range(59)]
+        vector = rnd.sample(ids, 25)
+        keyword = rnd.sample(vector[1:10], rnd.randint(0, 4)) if seed % 2 else rnd.sample(ids, 4)
+        assert fused_rank(vector, keyword, vector[0]) <= 5, seed
+        if keyword:
+            assert fused_rank(vector, keyword, keyword[0]) <= 5, seed
+
+
+def test_a_keyword_pool_of_5_can_bury_the_vector_rank_1_chunk() -> None:
+    # the bound is tight: 5 chunks in both lists push the vector-only rank 1 to rank 6
+    vector = ["x", "a", "b", "c", "d", "e"]
+    assert fused_rank(vector, ["a", "b", "c", "d"], "x") == 5
+    assert fused_rank(vector, ["a", "b", "c", "d", "e"], "x") == 6

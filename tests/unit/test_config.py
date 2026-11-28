@@ -33,6 +33,12 @@ def test_defaults_are_the_phase3_winner() -> None:
     assert (s.context_budget, s.context_budget_tokens) == (True, 3000)
 
 
+def test_keyword_pool_default_is_final_k_minus_1() -> None:
+    """D-047: all three keep rules passed, so hybrid asks keyword search for 4 chunks."""
+    s = Settings()
+    assert (s.hybrid_candidates, s.fts_candidates) == (25, s.rerank_keep - 1) == (25, 4)
+
+
 def test_retrieval_mode_is_validated() -> None:
     assert Settings(retrieval_mode="hybrid").retrieval_mode == "hybrid"
     with pytest.raises(ValidationError):
@@ -94,3 +100,16 @@ def test_reranker_reads_the_body_by_default() -> None:
 
 def test_neighbor_expansion_can_be_switched_off() -> None:
     assert Settings(neighbor_expansion=False).neighbor_expansion is False
+
+
+def test_group3_settings() -> None:
+    """Phase 4 group 3 limits (D-060): comparison and overview settings, splitter role."""
+    s = Settings()
+    assert s.max_comparison_targets == 4
+    assert s.comparison_k == 3
+    assert s.overview_sentences_per_doc == 5
+    assert (s.overview_min_score, s.overview_margin) == (0.57, 0.06)  # eval/overview_tune.py
+    assert s.splitter_model == "gemini-3.5-flash-lite"
+    assert s.isrel_prompt == 2
+    assert "splitter_model" in ROLE_MODEL_FIELDS
+    assert s.splitter_model not in s.blocked_models

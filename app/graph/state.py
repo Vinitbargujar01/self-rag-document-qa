@@ -1,0 +1,107 @@
+"""The Self-RAG graph state (SPEC.md:41; D-009, D-010, D-051).
+
+Every field is optional (total=False, rule 14). Per-pass fields belong to one retrieval
+pass and are cleared by `reset_pass()` before a new pass (rule 9, used from 4.7); global
+fields live for the whole question. `trace` is append-only: each node returns a list of new
+entries and LangGraph adds them to the list (the `operator.add` reducer).
+"""
+
+from __future__ import annotations
+
+import operator
+from typing import Annotated, Any, Literal, TypedDict
+
+Intent = Literal["chat", "lookup", "overview", "comparison"]
+
+
+class TraceEntry(TypedDict, total=False):
+    node: str
+    decision: str
+    reason: str
+    duration_ms: float
+    tokens: int  # input + output tokens of the node's LLM calls (0 without a call)
+    cost: float  # shadow cost in USD (free tier: nothing is billed)
+    cached: bool  # answered from the LLM cache (no request sent)
+    waited_s: float  # time a rate limit held the node's calls back
+
+
+class GraphState(TypedDict, total=False):
+    # global (D-010; D-051 for the D-009 extras D-010 does not name)
+    question: str
+    retrieval_query: str
+    collection_id: str
+    owner_id: str
+    doc_ids: list[str] | None
+    intent: Intent
+    rewrite_tries: int
+    revise_tries: int
+    llm_calls: int
+    verified_statements: list[Any]
+    trace: Annotated[list[TraceEntry], operator.add]
+    confidence: str | None
+    citations: list[Any]
+    chat_history: list[tuple[str, str]]
+    comparison_targets: list[str]
+    # global, D-060 (4.7, 4.8)
+    queries_tried: list[str]  # every search query of this question (D-007 not-found text)
+    verified_outcome: str | None  # issup of the pass that produced verified_statements
+    verified_not_covered: list[str]  # not_covered of that same pass
+    sub_questions: list[str]  # comparison: one per target
+    answer_kind: str | None  # verified | partial | not_found
+    # per pass (D-010)
+    docs: list[Any]
+    relevant_docs: list[Any]
+    statements: list[Any]
+    not_covered: list[str]  # D-056: what the passages do not answer (4.3)
+    answer: str | None
+    issup: str | None
+    unsupported_claims: list[str]
+    isuse: str | None
+    use_reason: str | None
+    rerank_scores: list[float]
+
+
+PASS_DEFAULTS: dict[str, Any] = {
+    "docs": [],
+    "relevant_docs": [],
+    "statements": [],
+    "not_covered": [],
+    "answer": None,
+    "issup": None,
+    "unsupported_claims": [],
+    "isuse": None,
+    "use_reason": None,
+    "rerank_scores": [],
+}
+PER_PASS_FIELDS = tuple(PASS_DEFAULTS)
+GLOBAL_FIELDS = tuple(f for f in GraphState.__annotations__ if f not in PASS_DEFAULTS)
+
+
+def reset_pass() -> dict[str, Any]:
+    """The update that clears every per-pass field (fresh lists, never shared)."""
+    return {k: ([] if isinstance(v, list) else v) for k, v in PASS_DEFAULTS.items()}
+
+
+def initial_state(
+    question: str,
+    *,
+    owner_id: str,
+    collection_id: str,
+    doc_ids: list[str] | None = None,
+    chat_history: list[tuple[str, str]] | None = None,
+) -> GraphState:
+    """The first search uses the user's question (rule 1); the history never replaces it."""
+    return GraphState(
+        question=question,
+        retrieval_query=question,
+        owner_id=owner_id,
+        collection_id=collection_id,
+        doc_ids=doc_ids,
+        chat_history=list(chat_history or []),
+        rewrite_tries=0,
+        revise_tries=0,
+        llm_calls=0,
+        verified_statements=[],
+        queries_tried=[question],
+        trace=[],
+    )

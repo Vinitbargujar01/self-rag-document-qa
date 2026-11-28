@@ -1,0 +1,20 @@
+{"id": "SP01", "question": "How does the Halcyon-7 differ from the Halcyon-Mini?", "targets": ["Halcyon-7", "Halcyon-Mini"]}
+{"id": "SP02", "question": "Compare revenue in 2024 and 2025.", "targets": ["2024", "2025"]}
+{"id": "SP03", "question": "Which is larger, the capacity of PX-114 or of PX-209?", "targets": ["PX-114", "PX-209"]}
+{"id": "SP04", "question": "How did water quality at site S2 compare with site S4?", "targets": ["S2", "S4"]}
+{"id": "SP05", "question": "Contrast the rules for drivers and for station staff in the handbook.", "targets": ["drivers", "station staff"]}
+{"id": "SP06", "question": "Does the user manual agree with the annual report about the filter change interval?", "targets": ["user manual", "annual report"]}
+{"id": "SP07", "question": "Compare the first and the second survey day of the field notes.", "targets": ["first survey day", "second survey day"], "alternatives": [["Day 1", "Day 2"]]}
+{"id": "SP08", "question": "How do the Halcyon-7, the Halcyon-Mini and spare filters compare in revenue share?", "targets": ["Halcyon-7", "Halcyon-Mini", "spare filters"]}
+{"id": "SP09", "question": "What is the difference between the operating margin in 2024 and in 2025?", "targets": ["2024", "2025"]}
+{"id": "SP10", "question": "Compare the March and the June entries in the maintenance log.", "targets": ["March", "June"]}
+{"id": "SP11", "question": "Is the warranty in the manual longer or shorter than the one in the report?", "targets": ["manual", "report"]}
+{"id": "SP12", "question": "How do sites S1, S2 and S3 compare on water temperature?", "targets": ["S1", "S2", "S3"]}
+{"id": "SP13", "question": "Compare the sick leave policy with the annual leave policy.", "targets": ["sick leave policy", "annual leave policy"]}
+{"id": "SP14", "question": "Which uses more process water, plant PX-114 or plant PX-209?", "targets": ["PX-114", "PX-209"]}
+{"id": "SP15", "question": "How does the installation section of the manual relate to its troubleshooting section?", "targets": ["installation section", "troubleshooting section"]}
+{"id": "SP16", "question": "Compare emissions in 2024, 2025 and the 2028 target.", "targets": ["2024", "2025", "2028 target"]}
+{"id": "SP17", "question": "How do the morning and the evening shift schedules differ?", "targets": ["morning shift", "evening shift"]}
+{"id": "SP18", "question": "Compare sites S1, S2, S3, S4 and S5 on nitrate.", "targets": ["S1", "S2", "S3", "S4"], "asked_targets": 5}
+{"id": "SP19", "question": "What separates the Tessel sensor kit from the Halcyon-7?", "targets": ["Tessel sensor kit", "Halcyon-7"]}
+{"id": "SP20", "question": "Does the maintenance log match the field notes on the dates of the survey?", "targets": ["maintenance log", "field notes"]}

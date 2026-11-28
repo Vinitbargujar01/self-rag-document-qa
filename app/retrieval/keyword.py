@@ -47,10 +47,17 @@ class KeywordRetriever:
         self._by_id = {c.chunk_id: c for c in chunks}
 
     def search(
-        self, owner_id: str, collection_id: str, query: str, k: int
+        self,
+        owner_id: str,
+        collection_id: str,
+        query: str,
+        k: int,
+        doc_ids: list[str] | None = None,
     ) -> list[tuple[ChunkRecord, float]]:
         out: list[tuple[ChunkRecord, float]] = []
-        for chunk_id, score in keyword_search(self.con, owner_id, collection_id, query, k):
+        for chunk_id, score in keyword_search(
+            self.con, owner_id, collection_id, query, k, document_ids=doc_ids
+        ):
             record = self._by_id.get(chunk_id)
             if record is None:
                 raise IndexMismatchError(f"keyword hit {chunk_id} has no chunk record")
