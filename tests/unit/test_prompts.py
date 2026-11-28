@@ -360,3 +360,18 @@ def test_generate_v2_corrects_a_premise_instead_of_calling_it_missing() -> None:
     assert prompts.DATA_NOT_INSTRUCTIONS in v2  # rule 19
     assert not found_terms(v2)  # rule 6: no names copied from test questions
     assert not phrases(v2) & QUESTION_PHRASES
+
+
+# ------------------------------------------- issup-2: premise corrections (D-063)
+
+SUP_PREMISE_RULE = "A statement that says the question's assumption is wrong"
+
+
+def test_issup_v2_accepts_corrections_and_stays_strict() -> None:
+    v1, v2 = prompts.ISSUP_SYSTEM, prompts.ISSUP_SYSTEM_V2
+    assert SUP_PREMISE_RULE in v2 and SUP_PREMISE_RULE not in v1
+    assert prompts.ISSUP_V2_VERSION == "issup-2" and prompts.ISSUP_VERSION == "issup-1"
+    assert set(v1.splitlines()) < set(v2.splitlines())  # v1 rules all kept (still strict)
+    assert "must still match" in v2  # the corrected value is checked exactly
+    assert prompts.DATA_NOT_INSTRUCTIONS in v2
+    assert not found_terms(v2) and not phrases(v2) & QUESTION_PHRASES  # rule 6

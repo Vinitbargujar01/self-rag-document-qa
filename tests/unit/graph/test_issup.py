@@ -301,3 +301,13 @@ def test_equal_or_better_pass_replaces(answer_llm) -> None:
     assert [s.text for s in out["verified_statements"]] == [GOOD1.text]
     assert out["verified_outcome"] == "partially_supported"
     assert out["verified_not_covered"] == ["the start date"]
+
+
+def test_issup_v2_is_used_when_asked(answer_llm) -> None:  # D-063
+    from app.prompts import ISSUP_SYSTEM, ISSUP_SYSTEM_V2
+
+    llm, backend = answer_llm(FakeAnswerBackend(respond=decide()))
+    is_sup(state_with([GOOD1], question="v1 q?"), llm=llm)
+    is_sup(state_with([GOOD1], question="v2 q?"), llm=llm, prompt=2)
+    assert backend.calls[0][1][0][1] == ISSUP_SYSTEM
+    assert backend.calls[1][1][0][1] == ISSUP_SYSTEM_V2

@@ -274,3 +274,13 @@ def test_group3_deps_pass_the_generate_prompt(answer_llm, settings) -> None:
     deps = group3_deps(settings, llm=llm, retriever=object(), list_documents=lambda o, c: [],
                        overview=None)  # fmt: skip
     assert deps.generate_prompt == settings.generate_prompt
+
+
+def test_group3_deps_pass_the_issup_prompt(answer_llm, settings) -> None:  # D-063
+    from eval.group3_demo import group3_deps
+
+    llm, _ = answer_llm()
+    s = settings.model_copy(update={"issup_prompt": 2})
+    deps = group3_deps(s, llm=llm, retriever=object(), list_documents=lambda o, c: [],
+                       overview=None)  # fmt: skip
+    assert deps.issup_prompt == 2

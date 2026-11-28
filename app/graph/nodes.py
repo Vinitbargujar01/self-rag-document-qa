@@ -38,7 +38,9 @@ from app.prompts import (
     ISREL_CHUNK_V2_VERSION,
     ISREL_CHUNK_VERSION,
     ISSUP_SYSTEM,
+    ISSUP_SYSTEM_V2,
     ISSUP_USER,
+    ISSUP_V2_VERSION,
     ISSUP_VERSION,
     ISUSE_SYSTEM,
     ISUSE_USER,
@@ -614,8 +616,14 @@ def _escape_statement(text: str) -> str:
     return _STATEMENT_TEXT.sub(r"&lt;\1\2", text)
 
 
+IssupPrompt = Literal[1, 2]  # v1 as 4.4 to 4.8 ran it; v2 accepts premise corrections (D-063)
+
+
 def issup_messages(
-    question: str, checked: Sequence[tuple[str, DraftStatement]], chunks: Sequence[ChunkRecord]
+    question: str,
+    checked: Sequence[tuple[str, DraftStatement]],
+    chunks: Sequence[ChunkRecord],
+    prompt: IssupPrompt = 1,
 ) -> Messages:
     """Statements S1..Sn with the tags of the passages they cite; each cited passage once,
     tagged C1..Cm in first-cited order. Passages nobody cites are not shown."""
@@ -635,7 +643,7 @@ def issup_messages(
         for cid, tag in ctag.items()
     )
     human = ISSUP_USER.format(question=question, statements="\n".join(lines), passages=passages)
-    return [("system", ISSUP_SYSTEM), ("human", human)]
+    return [("system", ISSUP_SYSTEM_V2 if prompt == 2 else ISSUP_SYSTEM), ("human", human)]
 
 
 @dataclass
@@ -665,13 +673,16 @@ def _passing(statements, chunks) -> tuple[list[str], list[tuple[str, DraftStatem
 
 
 def issup_call_messages(
-    question: str, statements: Sequence[DraftStatement], chunks: Sequence[ChunkRecord]
+    question: str,
+    statements: Sequence[DraftStatement],
+    chunks: Sequence[ChunkRecord],
+    prompt: IssupPrompt = 1,
 ) -> Messages | None:
     """The messages support_check would send, or None when it makes no call."""
     if not statements:
         return None
     _, tagged = _passing(statements, chunks)
-    return issup_messages(question, tagged, chunks) if tagged else None
+    return issup_messages(question, tagged, chunks, prompt) if tagged else None
 
 
 def support_check(
@@ -679,6 +690,7 @@ def support_check(
     statements: Sequence[DraftStatement],
     chunks: Sequence[ChunkRecord],
     llm: LLMClient,
+    prompt: IssupPrompt = 1,
 ) -> SupportResult:
     """D-058: the code check, then one strict call on the statements that pass; code decides
     the verdict from the statements (the model's own verdict counts only when stricter)."""
@@ -691,8 +703,8 @@ def support_check(
     out, info = llm.structured(
         "issup",
         SupportDecision,
-        issup_messages(question, tagged, chunks),
-        ISSUP_VERSION,
+        issup_messages(question, tagged, chunks, prompt),
+        ISSUP_V2_VERSION if prompt == 2 else ISSUP_VERSION,
         label="is_sup",
     )
     tags = {t for t, _ in tagged}
@@ -725,12 +737,16 @@ def support_check(
     return SupportResult(issup, verified, claims, info, reason, decision=out)
 
 
-def is_sup(state: GraphState, *, llm: LLMClient) -> dict:
+def is_sup(state: GraphState, *, llm: LLMClient, prompt: IssupPrompt = 1) -> dict:
     """Checks the statements against the relevant chunks for the user's question; only the
     verified statements reach `answer` (rule 3)."""
     start = time.perf_counter()
     result = support_check(
-        state["question"], state.get("statements") or [], state.get("relevant_docs") or [], llm
+        state["question"],
+        state.get("statements") or [],
+        state.get("relevant_docs") or [],
+        llm,
+        prompt,
     )
     calls = state.get("llm_calls", 0) + (1 if result.info else 0)
     not_covered = list(state.get("not_covered") or [])
