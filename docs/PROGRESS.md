@@ -89,8 +89,9 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
   value (open item: an IsSUP fix with its own cases). Merged into main (`3216dd3`).
 - **IsSUP premise fix (2026-11-28, branch `phase-4-issup-fix`, D-063): offline done, not
   committed.** `issup-2`, 10 premise cases, runner `scripts/demo_issup_fix.py` (dry run 73,
-  cap 75). **Next:** commit; live check on the owner's yes (owner runs it in Terminal); adopt
-  generate-2 + issup-2 only by the D-063 rule.
+  cap 75). **Live 03:51-03:55 PT:** 39 requests (day 155 of 450); premise 9/10 but trap
+  SUPP09 accepted; old 24/25; T04 and T07 verified -> **not adopted** (both settings stay 1).
+  Open item: stricter IsSUP rule + fresh traps. **Next: Phase 5** (owner's choice).
 - *Phase 2 notes below.* Phase 2 was merged into `main` (`a4b3761`) before Phase 3 started.
 - **Phase 2 status (2026-11-26 PT, end of day):** all 83 golden questions answered and judged;
   scored offline with `scripts/run_baseline.py --stage score` (self-judged pass 69/83, hit@5

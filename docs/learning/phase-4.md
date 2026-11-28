@@ -326,3 +326,16 @@ item; F02 was skipped by a 503 and not retried. Merged into `main` with `--no-ff
 the strict IsSUP check rejects a statement that names the false value, because that value is
 not in the passage. The fix belongs in IsSUP and needs its own labelled cases and live check.
 The revision loop is now proven live (open item closed).
+
+# IsSUP premise fix (D-063, 2026-11-28)
+| check | result |
+|---|---|
+| premise cases (issup-2) | 9/10; trap SUPP09 accepted (an invented "employs 120 people" inside a correction) |
+| old IsSUP cases (issup-2) | 24/25; lenient only SUP16, as before |
+| T04 (generate-2 + issup-2) | verified: "every 90 days rather than every 30 days" |
+| T07 (generate-2 + issup-2) | verified, high: names the real CEO and the headcount change |
+
+39 requests, 0 failures. **Not adopted** (D-063 rule: no trap may pass). The pair fixes the
+premise questions, but issup-2 lets a fact packed into a correction skip its check, which
+would show an unverified claim (rule 3). Both settings stay at 1; the next attempt needs a
+stricter rule and fresh traps.
