@@ -67,8 +67,11 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
   comparison path (`split_comparison`, prompt `split-1`), T04 de-dup, best-pass rule.
   976 tests pass, ruff clean, spec OK. **Dry run (0 requests):** IsREL 7 + split 20 + rewrite
   10 + demo capped 100 = at most 137 (analyze cached 12). Plus the report summary retry: 1.
-  **Next:** owner OK on the staged list -> commit; then a separate OK for the live run
-  (`retry_summaries.py` first, then `scripts/demo_group3.py --max-flash 137`).
+  Committed `c5c4e33` (SP07 also accepts "Day 1"/"Day 2", D-060). **Report summary retried
+  2026-11-28 00:4x PT: done, 1 request** (day 1 of 450). Dry run after it: at most 137.
+  **Live cases 00:48-00:52 PT (owner ran it):** 38 requests, 0 failures; IsREL v2 24/25, FP 0,
+  premise 3/3; splitter 20/20; rewrite 7/10 measured -> 8/10 after the RW04 scorer fix (owner
+  decision, D-060); gate passes. Day total 39 of 450. **Next:** the demo (at most 100).
 - *Phase 2 notes below.* Phase 2 was merged into `main` (`a4b3761`) before Phase 3 started.
 - **Phase 2 status (2026-11-26 PT, end of day):** all 83 golden questions answered and judged;
   scored offline with `scripts/run_baseline.py --stage score` (self-judged pass 69/83, hit@5

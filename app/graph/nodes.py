@@ -907,7 +907,9 @@ def protected_tokens(text: str) -> list[str]:
 
 
 def _has_token(token: str, text: str) -> bool:
-    return re.search(rf"(?<![\w-]){re.escape(token)}(?![\w-])", text, re.IGNORECASE) is not None
+    # a hyphen before the token is a word break ("post-July" keeps "July"); after it, it is
+    # part of a longer code ("AB-12-C" is not "AB-12")
+    return re.search(rf"(?<!\w){re.escape(token)}(?![\w-])", text, re.IGNORECASE) is not None
 
 
 def missing_tokens(question: str, query: str) -> list[str]:

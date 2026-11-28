@@ -91,3 +91,12 @@ def test_the_messages_hold_only_question_queries_and_trigger() -> None:
     msgs = rewrite_messages(QUESTION, [QUESTION, "q2"], "no_support")
     assert [role for role, _ in msgs] == ["system", "human"]
     assert "q2" in msgs[1][1] and "no_support" in msgs[1][1]
+
+
+def test_a_hyphen_before_a_token_still_keeps_it() -> None:  # RW04 scorer bug (D-060)
+    from app.graph.nodes import missing_tokens
+
+    q = "What warranty does the Halcyon-7 have for units sold after 1 July 2025?"
+    assert missing_tokens(q, "Halcyon-7 post-July 1 2025 guarantee period") == []
+    assert missing_tokens("What does error code E-21 mean?", "error code E21 meaning") == ["E-21"]
+    assert missing_tokens("Is PX-114 listed?", "PX-1145 list") == ["PX-114"]
