@@ -193,3 +193,120 @@ Recorded as **not answered by the owner**.
 
 ## Owner approval
 Group {4.4 to 4.6} approved by the owner in chat on 2026-11-28 (D-049, D-059).
+
+# Group 3 report (stages 4.7, 4.8): rewrite loop, fallback, overview and comparison
+
+Plan: [docs/plans/phase-4-group-3.md](../plans/phase-4-group-3.md); decision D-060. Built with
+superpowers:executing-plans + TDD (owner exception); commits `c5c4e33`, `4da9f31`.
+
+## What was built
+- **rewrite_question** (prompt `rewrite-1`): a new search query when a pass finds nothing
+  relevant, nothing supported or nothing useful; one shared cap of 2. It sees only the
+  question, the queries already tried and the trigger (rule 9). Names, numbers and codes the
+  model drops are put back in code.
+- **fallback** (no LLM call): the best pass's verified statements with citations, or a
+  not-found message that lists every query tried (D-007). Confidence: medium for a partial
+  answer at the revision cap, low otherwise (owner decision 1).
+- **Routing** (SPEC.md:40): zero relevant, no support or not useful -> rewrite while allowed;
+  any cap or the call limit -> fallback. A rewrite needs room for a whole pass (4 calls) and
+  generation needs room for its IsSUP check (final review fix).
+- **IsREL v2** (`isrel-batch-2`): adds "a passage on the question's topic that contradicts
+  an assumption in the question is relevant" (T07). Setting `isrel_prompt = 2`.
+- **Overview path:** stored summaries; the document is picked in code with BGE (thresholds
+  0.57 / 0.06, tuned offline on 12 hand-written probes, 12/12). Summary sentences are cited
+  with their stored pages and pass the same checks.
+- **Comparison path:** `split_comparison` (prompt `split-1`) gives one sub-question per
+  target (2 to 4); each is searched on its own and merged.
+- `doc_ids` reaches every search (D-051 deadline). T04 fix: a "not covered" item that only
+  repeats the question is dropped.
+
+## Why this design
+Every path now ends in either a verified answer or an honest "not found", never in silence
+(rule 3). The rewriter never sees an answer, so it cannot be steered by unverified text
+(rule 9). Choosing the summary in code costs no request; the splitter costs one, because
+splitting "compare X and Y" by string rules breaks on real wording.
+
+## How to run
+- Offline: `env -u GOOGLE_API_KEY -u GEMINI_API_KEY HF_HUB_OFFLINE=1 uv run pytest -q`.
+- Tuning (0 requests): `... uv run python -m eval.overview_tune`.
+- Dry run: `... uv run python scripts/demo_group3.py --dry-run`; live: see the script's
+  docstring (retries 0, D-043).
+
+## Results (live, 2026-11-28 PT; the scripts counted 1 + 38 + 40 = 79 flash-lite requests, 1 failure; `usage.py` shows 78 for the day, the summary request is not in its day row)
+| part | result | gate |
+|---|---|---|
+| report summary retry | done, 1 request | - |
+| IsREL v2, 25 old cases | 24/25 (IR07, the same miss as v1); false positives 0 | >= 23, <= 1 ✅ |
+| IsREL premise cases | 3/3 | >= 2 ✅ |
+| splitter cases | 20/20 | >= 16 ✅ |
+| rewrite cases | 7/10 measured; 8/10 after the RW04 scorer fix (owner decision) | >= 8 ✅ |
+| demo (11 of 12 ran) | verified 8 (A22, P11, T04, O03, O04, C02, C03, F03); not found 3 (U04, U06, T07); confidence high 3, medium 5, low 3; LLM calls median 5, max 8; revised 0 | D-040 median <= 6 ✅ |
+
+F02 failed with HTTP 503 "high demand" and was skipped (D-043); not retried. Its expected
+outcome is "not covered" anyway (no chat history until Phase 5).
+
+## Test and lint output (offline)
+978 passed, 2 deselected; ruff check: all checks passed; 146 files already formatted;
+`check_spec.py`: OK.
+
+## Design rules covered
+Rule 1 (the first search is the question: test_zero_relevant_then_relevant_is_verified),
+2 (zero relevant -> rewrite: test_routing), 3 (fallback shows verified statements only:
+test_fallback), 4 (no web node, setting off: test_no_web_node), 6/7/8/19 (new prompts in
+test_prompts), 9 (test_rewriter_never_sees_answer), 11/17 (summary citations:
+test_overview), 13 (test_the_call_limit_is_never_passed), 15 (IsREL v2 still loose),
+18 (own overview and comparison paths), 20 (test_doc_ids_filter_and_owner,
+test_overview_owner_isolation), 22 (IsREL v2, splitter and rewrite cases scored).
+
+## Findings and limits
+- **T07 is only half fixed.** IsREL v2 now keeps the two chunks that disprove the premise
+  (2 of 5, was 0), but the generator wrote "the passages do not mention Maria Lindqvist"
+  with no source and did not state the real CEO and headcount. The code check rightly
+  rejected the uncited statement, so the answer ended as not found: safe, but not the
+  expected premise correction. T04 shows the generator can correct a premise when a passage
+  states the right value directly. A generation-prompt fix is an open item (Phase 7 or a
+  later stage; it needs a new live check).
+- The rewriter keeps "Maria Lindqvist" because the spec says names are kept exactly, so a
+  rewrite cannot drop a false premise; IsREL and generation must handle it.
+- Rewrite misses: RW06 wrote "E-21" as "E21"; RW10 dropped "Scope 2". In the graph the code
+  puts both back.
+- The revision loop is still not exercised live (no demo answer was partially supported).
+- Overview thresholds sit in a narrow band (0.56 to 0.58) on 12 probes; re-check in Phase 7.
+- Overview citations are checked against the summary sentence, not the page text.
+- 4 minor review findings deferred (ledger: split call room, loose name matching for
+  one-letter targets, narrow thresholds, not-found wording).
+
+## Check by hand (owner)
+1. The demo answers: `answer` in `eval/results/phase4_8_demo.jsonl` (C02 cites the capacity
+   220,000 as of June and the upgrade to 240,000 in December from two documents).
+2. T07: is a safe "not found" acceptable until the generation fix?
+
+## Checkpoint questions (answers withheld until the owner replies)
+1. Why does the rewriter get the question, the earlier queries and a trigger label, but
+   never the answer it is trying to improve?
+2. A question first verifies 2 statements, then after a rewrite only 1. Which does fallback
+   show, and why?
+3. Why did T07 end as "not found" even though the grader kept the chunks that disprove its
+   premise?
+
+**Checkpoint outcome (2026-11-28):** the owner said "do what is best"; Claude Code answered in
+chat (Q1: an unverified answer could steer the new query toward its own mistakes, and the
+trigger already says what went wrong, so the rewriter starts again from the user's need, rule
+9; Q2: the earlier 2 verified statements, because the best pass is kept and a worse later pass
+never erases it; Q3: the generator wrote an uncited "not mentioned" statement instead of the
+correction, and the code check removes any statement without a valid source, so nothing was
+verified). Recorded as **not answered by the owner**.
+
+# Phase 4 summary (stages 4.1 to 4.8; 4.9 dropped, D-054/D-055)
+The Self-RAG graph is complete: analyze -> (chat | [split] -> retrieve -> IsREL -> generate
+-> IsSUP -> revise / IsUSE -> rewrite / fallback). Every shown statement is verified in code
+and by a strict check; every path ends in a verified answer or a not-found message; every
+intent has its own retrieval. Requests in Phase 4 groups: group 1: 67 flash-lite (40 + 18 + 9) and 7 Gemma; group 2: 60;
+group 3: 79. Open for later phases: T07 premise correction in generation, the revision loop
+live, overview thresholds, `build_retriever` to `app/retrieval/` before Phase 6, chat
+history (Phase 5).
+
+## Owner approval
+Phase 4 (groups 4.1 to 4.8) approved by the owner in chat on 2026-11-28 ("do what is best",
+after the report and the T07 question), D-061. T07's safe "not found" is accepted as an open
+item; F02 was skipped by a 503 and not retried. Merged into `main` with `--no-ff`.
