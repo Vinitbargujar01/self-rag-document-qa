@@ -118,6 +118,17 @@ def condense_scores(rows: list[dict]) -> dict:
     }
 
 
+def rescore(rows: list[dict], cases: list[CondenseCase], max_chars: int) -> list[dict]:
+    """The saved rows scored again against the current labels (0 requests)."""
+    by_id = {c.id: c for c in cases}
+    out = []
+    for r in rows:
+        case, standalone = by_id[r["id"]], r.get("standalone")
+        out.append({**r, "correct": condense_ok(case, standalone, max_chars),
+                    "leaked": leaked(case, standalone or "")})  # fmt: skip
+    return out
+
+
 def gate(scores: dict) -> bool:
     """Fixed before any result (D-064)."""
     return (

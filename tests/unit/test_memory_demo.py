@@ -281,3 +281,24 @@ def test_a_partly_done_conversation_is_never_resumed(answer_llm, tmp_path) -> No
                               max_llm_calls=20)  # fmt: skip
     assert report.already_done == ["M01"] and report.skipped == ["M02", "M03"]
     assert "cannot resume" in report.error and backend.calls == [] and report.done == []
+
+
+def test_cd23_accepts_resolving_earlier_than_from_history() -> None:
+    """Owner decision 2026-11-28, after the live result (D-064): "earlier" points back to the
+    history, so the history's 7:30 is a valid referent, not a leak; 6:45 must still be kept."""
+    cd23 = next(c for c in load_condense_cases() if c.id == "CD23")
+    assert cd23.forbidden_terms == []
+    assert condense_ok(
+        cd23, "Does the 6:45 group ride start earlier than the Saturday ride at 7:30?", 500
+    )
+    assert not condense_ok(cd23, "Does the 7:30 group ride start earlier?", 500)  # 6:45 dropped
+
+
+def test_rescore_recomputes_saved_rows_without_requests() -> None:
+    from eval.memory_demo import rescore
+
+    standalone = "Does the 6:45 ride start earlier than 7:30?"
+    rows = [{"id": "CD23", "kind": "code", "standalone": standalone, "correct": False,
+             "leaked": ["7:30"]}]  # fmt: skip
+    [row] = rescore(rows, load_condense_cases(), 500)
+    assert (row["correct"], row["leaked"]) == (True, [])

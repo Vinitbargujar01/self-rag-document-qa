@@ -108,9 +108,27 @@ Known limits:
    "continue". What happens to the question, and why is that the right behaviour here?
 
 ## Results (live run)
-_To be written after the live run: condense cases and gate, F01 to F04, the 3-turn
-conversation, typed-vs-standalone hit@5. F05, F06 and F07 are held back (D-048) and are not
-run in Phase 5._
+**Condense cases, 2026-11-28 07:58 to 08:00 PT** (owner ran it in Terminal): 25 flash-lite
+requests, 0 failures (day 180 of 450); storage and the report summary unchanged.
+
+| | correct | leaks | gate (>= 23/25, no leak) |
+|---|---|---|---|
+| measured | 24/25 (miss CD23) | CD23 | failed: demo not run |
+| after the owner's label fix (0 requests) | 25/25 | none | passes |
+
+By kind (measured): pronoun 6/6, ellipsis 4/4, topic switch 4/4, already standalone 3/3,
+greeting 2/2, code 3/4, injection 2/2. All 5 flagged cases right (e.g. CD05: "Does the
+cancellation fee of one night's rate for cancelling within 48 hours apply to group bookings
+too?"; CD18 stayed "Thanks, that helps!").
+
+CD23: "Does the 6:45 group ride start earlier?" became "Does the 6:45 group ride start
+earlier than the Saturday ride at 7:30?". "Earlier" points back to the history, so 7:30 is
+a valid referent; the label wrongly banned it. The owner decided after the result to fix the
+label and re-score the saved rows (as D-060 did for RW04); both numbers are kept
+(`phase5_condense_cases.measured.jsonl`). The condense prompt was not changed.
+
+**Demo (F01 to F04, conversation):** not run yet; needs a separate yes, `--max-flash 95`.
+F05, F06 and F07 are held back (D-048) and are not run in Phase 5.
 
 ## Owner approval
 _Pending._
