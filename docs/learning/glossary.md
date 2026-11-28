@@ -94,3 +94,9 @@ One line per concept, added in the phase where it first appears.
 - **Verified statement:** a statement that passed both the code check and the LLM support check; only these are shown.
 - **Revision loop:** fix the unsupported claims, then check the answer again, at most twice per question.
 - **Usefulness check:** whether the verified answer actually addresses what the question asked.
+- **Rewrite loop:** when a pass finds nothing relevant, supported or useful, write a new search query and try again, at most twice per question.
+- **Fallback:** the last step when the caps are reached: show only what was verified, or say clearly that nothing was found.
+- **Not-found message:** a fixed answer that says the documents did not answer the question and lists what was searched.
+- **Summary match:** choosing which stored document summary an overview question is about, by comparing embeddings in code.
+- **Query splitting:** turning a comparison question into one smaller question per thing being compared.
+- **Sub-question:** one of those smaller questions; each is searched on its own and the results are merged.

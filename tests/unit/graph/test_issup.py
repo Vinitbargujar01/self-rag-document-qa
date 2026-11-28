@@ -269,3 +269,35 @@ def test_a_bare_number_is_read_as_its_statement_tag(answer_llm) -> None:
 def test_any_unknown_tag_verifies_nothing_even_when_fully(answer_llm) -> None:
     result, _ = check(answer_llm, [GOOD1, GOOD2], decide("fully_supported", [], ["S9"]))
     assert result.issup == "no_support" and result.verified == [] and "S9" in result.reason
+
+
+# ------------------------------------------------- best verified pass (D-060, 4.7)
+
+
+def test_worse_pass_keeps_best_verified(answer_llm) -> None:
+    """A later pass that verifies fewer statements never erases the better earlier one."""
+    llm, _ = answer_llm(FakeAnswerBackend(respond=decide("partially_supported", ["c"], ["S2"])))
+    earlier = [GOOD1, GOOD2]
+    state = {
+        **state_with([GOOD1, GOOD2]),
+        "verified_statements": earlier,
+        "verified_outcome": "fully_supported",
+        "verified_not_covered": ["the fee"],
+    }
+    out = is_sup(state, llm=llm)
+    assert "verified_statements" not in out or out["verified_statements"] == earlier
+    assert out.get("verified_outcome", "fully_supported") == "fully_supported"
+    assert out.get("verified_not_covered", ["the fee"]) == ["the fee"]
+    # the pass itself still shows only what it verified (rule 3)
+    assert out["answer"].startswith("The notice period is thirty days.")
+    assert "waived" not in out["answer"]
+
+
+def test_equal_or_better_pass_replaces(answer_llm) -> None:
+    llm, _ = answer_llm(FakeAnswerBackend(respond=decide("partially_supported", ["c"], ["S2"])))
+    state = {**state_with([GOOD1, GOOD2]), "verified_statements": [GOOD2],
+             "verified_outcome": "fully_supported", "verified_not_covered": []}  # fmt: skip
+    out = is_sup(state, llm=llm)
+    assert [s.text for s in out["verified_statements"]] == [GOOD1.text]
+    assert out["verified_outcome"] == "partially_supported"
+    assert out["verified_not_covered"] == ["the start date"]

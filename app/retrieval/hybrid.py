@@ -26,11 +26,18 @@ class HybridRetriever:
         self.keyword_candidates = candidates if keyword_candidates is None else keyword_candidates
 
     def search(
-        self, owner_id: str, collection_id: str, query: str, k: int
+        self,
+        owner_id: str,
+        collection_id: str,
+        query: str,
+        k: int,
+        doc_ids: list[str] | None = None,
     ) -> list[tuple[ChunkRecord, float]]:
         lists = [
-            self.vector.search(owner_id, collection_id, query, self.candidates),
-            self.keyword.search(owner_id, collection_id, query, self.keyword_candidates),
+            self.vector.search(owner_id, collection_id, query, self.candidates, doc_ids=doc_ids),
+            self.keyword.search(
+                owner_id, collection_id, query, self.keyword_candidates, doc_ids=doc_ids
+            ),
         ]
         records = {c.chunk_id: c for hits in lists for c, _ in hits}
         fused = rrf([[c.chunk_id for c, _ in hits] for hits in lists], self.rrf_k)

@@ -358,3 +358,17 @@ def test_a_demo_run_flags_each_tag_problem_in_the_trace_and_goes_on(answer_llm, 
     others = [q.id for q in DEMO[3:]]
     assert all(out[q]["isrel_parse_ok"] and reason(q) == "batched, one call" for q in others)
     assert demo_scores(list(out.values()))["isrel_parse_failures"] == [a, b, c]
+
+
+# ------------------------------------------- premise cases for IsREL v2 (4.7, D-060)
+
+
+def test_premise_cases_are_one_new_group_with_real_chunks() -> None:
+    from eval.isrel_demo import ROOT
+
+    premise = load_cases(ROOT / "tests" / "graders" / "is_relevant_premise.jsonl")
+    assert [c.id for c in premise] == ["IR26", "IR27", "IR28"]
+    groups = group_cases(premise)
+    assert len(groups) == 1 and groups[0].id not in {g.id for g in group_cases(CASES)}
+    assert [c.is_relevant for c in premise] == [True, True, False]
+    assert len(group_cases(CASES)) + len(groups) == 7  # IsREL requests in the group-3 run

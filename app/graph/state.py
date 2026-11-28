@@ -42,6 +42,12 @@ class GraphState(TypedDict, total=False):
     citations: list[Any]
     chat_history: list[tuple[str, str]]
     comparison_targets: list[str]
+    # global, D-060 (4.7, 4.8)
+    queries_tried: list[str]  # every search query of this question (D-007 not-found text)
+    verified_outcome: str | None  # issup of the pass that produced verified_statements
+    verified_not_covered: list[str]  # not_covered of that same pass
+    sub_questions: list[str]  # comparison: one per target
+    answer_kind: str | None  # verified | partial | not_found
     # per pass (D-010)
     docs: list[Any]
     relevant_docs: list[Any]
@@ -96,5 +102,6 @@ def initial_state(
         revise_tries=0,
         llm_calls=0,
         verified_statements=[],
+        queries_tried=[question],
         trace=[],
     )

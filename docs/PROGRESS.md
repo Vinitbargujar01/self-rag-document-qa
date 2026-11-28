@@ -59,6 +59,16 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
   when the owner asks (open: confidence after the cap, T07, F02-style answers, report summary).
   Open for 4.7: T07 got 0 of 5 relevant, including both chunks that disprove its premise.
   Open: `doc_ids` filter in retrieve by 4.8; `build_retriever` to `app/retrieval/` before Phase 6.
+- **Group {4.7, 4.8} (2026-11-28): offline code done, not committed** (plan approved in plan
+  mode, `docs/plans/phase-4-group-3.md`, D-060; executed with superpowers:executing-plans by
+  owner exception). rewrite_question + fallback + 4.7 routing, IsREL v2 (`isrel-batch-2`,
+  premise rule, setting `isrel_prompt=2`), doc_ids filter in every retriever, overview path
+  (summaries picked by local BGE; thresholds 0.57 / 0.06 tuned offline on 12 probes, 12/12),
+  comparison path (`split_comparison`, prompt `split-1`), T04 de-dup, best-pass rule.
+  976 tests pass, ruff clean, spec OK. **Dry run (0 requests):** IsREL 7 + split 20 + rewrite
+  10 + demo capped 100 = at most 137 (analyze cached 12). Plus the report summary retry: 1.
+  **Next:** owner OK on the staged list -> commit; then a separate OK for the live run
+  (`retry_summaries.py` first, then `scripts/demo_group3.py --max-flash 137`).
 - *Phase 2 notes below.* Phase 2 was merged into `main` (`a4b3761`) before Phase 3 started.
 - **Phase 2 status (2026-11-26 PT, end of day):** all 83 golden questions answered and judged;
   scored offline with `scripts/run_baseline.py --stage score` (self-judged pass 69/83, hit@5

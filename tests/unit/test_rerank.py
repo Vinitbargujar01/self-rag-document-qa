@@ -17,7 +17,7 @@ class Fixed:
         self.ids = ids
         self.calls: list[tuple[str, int]] = []
 
-    def search(self, owner_id, collection_id, query, k):
+    def search(self, owner_id, collection_id, query, k, doc_ids=None):
         self.calls.append((query, k))
         return [(rec(i), 1.0) for i in self.ids[:k]]
 
@@ -104,7 +104,7 @@ class FixedRecords:
     def __init__(self, records: list[ChunkRecord]) -> None:
         self.records = records
 
-    def search(self, owner_id, collection_id, query, k):
+    def search(self, owner_id, collection_id, query, k, doc_ids=None):
         return [(r, 1.0) for r in self.records[:k]]
 
 

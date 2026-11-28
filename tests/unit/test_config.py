@@ -100,3 +100,16 @@ def test_reranker_reads_the_body_by_default() -> None:
 
 def test_neighbor_expansion_can_be_switched_off() -> None:
     assert Settings(neighbor_expansion=False).neighbor_expansion is False
+
+
+def test_group3_settings() -> None:
+    """Phase 4 group 3 limits (D-060): comparison and overview settings, splitter role."""
+    s = Settings()
+    assert s.max_comparison_targets == 4
+    assert s.comparison_k == 3
+    assert s.overview_sentences_per_doc == 5
+    assert (s.overview_min_score, s.overview_margin) == (0.57, 0.06)  # eval/overview_tune.py
+    assert s.splitter_model == "gemini-3.5-flash-lite"
+    assert s.isrel_prompt == 2
+    assert "splitter_model" in ROLE_MODEL_FIELDS
+    assert s.splitter_model not in s.blocked_models

@@ -16,7 +16,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.baseline import Retriever, format_locator
-from app.graph.state import GraphState, TraceEntry
+from app.graph.state import GraphState, TraceEntry, reset_pass
 from app.llm import CallInfo, LLMClient, Messages
 from app.prompts import (
     ANALYZE_SYSTEM,
@@ -26,10 +26,14 @@ from app.prompts import (
     GENERATE_USER,
     GENERATE_VERSION,
     ISREL_BATCH_SYSTEM,
+    ISREL_BATCH_SYSTEM_V2,
     ISREL_BATCH_USER,
+    ISREL_BATCH_V2_VERSION,
     ISREL_BATCH_VERSION,
     ISREL_CHUNK_SYSTEM,
+    ISREL_CHUNK_SYSTEM_V2,
     ISREL_CHUNK_USER,
+    ISREL_CHUNK_V2_VERSION,
     ISREL_CHUNK_VERSION,
     ISSUP_SYSTEM,
     ISSUP_USER,
@@ -40,9 +44,16 @@ from app.prompts import (
     REVISE_SYSTEM,
     REVISE_USER,
     REVISE_VERSION,
+    REWRITE_SYSTEM,
+    REWRITE_USER,
+    REWRITE_VERSION,
+    SPLIT_SYSTEM,
+    SPLIT_USER,
+    SPLIT_VERSION,
 )
 from app.retrieval.naive import ChunkRecord
-from app.textnorm import quote_in_text
+from app.retrieval.overview import OverviewPaths, pick_summaries
+from app.textnorm import normalize_for_match, quote_in_text
 
 ListDocuments = Callable[[str, str], list[dict]]  # (owner_id, collection_id) -> rows
 GradingMode = Literal["batched", "per_chunk"]
@@ -136,19 +147,79 @@ def chat_answer(state: GraphState, *, list_documents: ListDocuments) -> dict:
 
 # --------------------------------------------------------------------------- retrieve
 
-OWN_PATH_LATER: dict[str, str] = {
-    "overview": "overview: its own path (stored summaries) comes in stage 4.8; lookup search used",
-    "comparison": "comparison: its own path (one sub-question per document) comes in stage "
-    "4.8; lookup search used",
-}
+
+def _lookup(state: GraphState, retriever: Retriever, k: int) -> list[tuple[ChunkRecord, float]]:
+    return retriever.search(
+        state["owner_id"],
+        state["collection_id"],
+        state["retrieval_query"],
+        k,
+        doc_ids=state.get("doc_ids"),
+    )
 
 
-def retrieve(state: GraphState, *, retriever: Retriever, k: int) -> dict:
-    """Search with retrieval_query, which starts as the user's question (rule 1)."""
+def _comparison_search(
+    state: GraphState, subs: list[str], retriever: Retriever, k: int, start: float
+) -> dict:
+    """One search per sub-question, merged by chunk id in target order (rule 18)."""
+    names = list(state.get("comparison_targets") or []) or [f"T{i + 1}" for i in range(len(subs))]
+    merged: dict[str, tuple[ChunkRecord, float]] = {}
+    counts = []
+    for name, sub in zip(names, subs, strict=False):
+        hits = retriever.search(
+            state["owner_id"], state["collection_id"], sub, k, doc_ids=state.get("doc_ids")
+        )
+        counts.append(f"{name}: {len(hits)}")
+        for c, score in hits:
+            merged.setdefault(c.chunk_id, (c, score))
+    reason = f"comparison: one search per target ({', '.join(counts)})"
+    return {
+        "docs": [c for c, _ in merged.values()],
+        "rerank_scores": [s for _, s in merged.values()],
+        "trace": [_entry("retrieve", f"{len(merged)} chunks", reason, start)],
+    }
+
+
+def retrieve(
+    state: GraphState,
+    *,
+    retriever: Retriever,
+    k: int,
+    overview: OverviewPaths | None = None,
+    comparison_k: int = 3,
+) -> dict:
+    """Search with retrieval_query, which starts as the user's question (rule 1). Overview
+    questions use the stored summaries first (rule 18, 4.8); a rewrite pass always runs one
+    lookup search (D-060)."""
     start = time.perf_counter()
-    hits = retriever.search(state["owner_id"], state["collection_id"], state["retrieval_query"], k)
     intent = state.get("intent") or "lookup"
-    reason = OWN_PATH_LATER.get(intent, "hybrid search with retrieval_query")
+    rewrite_pass = state.get("rewrite_tries", 0) > 0
+    if intent == "overview" and overview is not None and not rewrite_pass:
+        docs = overview.load_summaries(
+            state["owner_id"], state["collection_id"], state.get("doc_ids")
+        )
+        pick = pick_summaries(
+            state["question"], docs, overview.embedder,
+            min_score=overview.min_score, margin=overview.margin, per_doc=overview.per_doc,
+        )  # fmt: skip
+        if pick.mode != "search":
+            n = len(pick.records)
+            return {
+                "docs": pick.records,
+                "rerank_scores": [],
+                "trace": [_entry("retrieve", f"{n} summary sentences", pick.reason, start)],
+            }
+        reason = f"overview: {pick.reason}"
+    elif intent == "comparison" and not rewrite_pass:
+        subs = list(state.get("sub_questions") or [])
+        if len(subs) >= 2:
+            return _comparison_search(state, subs, retriever, comparison_k, start)
+        reason = "comparison: fewer than 2 targets; lookup search"
+    elif rewrite_pass and intent != "lookup":
+        reason = f"{intent}: rewrite pass, one lookup search with retrieval_query"
+    else:
+        reason = "hybrid search with retrieval_query"
+    hits = _lookup(state, retriever, k)
     return {
         "docs": [c for c, _ in hits],
         "rerank_scores": [s for _, s in hits],
@@ -197,17 +268,30 @@ def _tags(n: int) -> list[str]:
     return [f"C{i}" for i in range(1, n + 1)]
 
 
-def isrel_batch_messages(question: str, chunks: Sequence[ChunkRecord]) -> Messages:
+IsrelPrompt = Literal[1, 2]  # v1 as 4.2 ran it; v2 adds the premise rule (D-060)
+
+
+def isrel_version(mode: str, prompt: IsrelPrompt = 1) -> str:
+    if mode == "batched":
+        return ISREL_BATCH_V2_VERSION if prompt == 2 else ISREL_BATCH_VERSION
+    return ISREL_CHUNK_V2_VERSION if prompt == 2 else ISREL_CHUNK_VERSION
+
+
+def isrel_batch_messages(
+    question: str, chunks: Sequence[ChunkRecord], prompt: IsrelPrompt = 1
+) -> Messages:
     passages = "\n\n".join(
         document_block(t, c) for t, c in zip(_tags(len(chunks)), chunks, strict=True)
     )
     human = ISREL_BATCH_USER.format(question=question, passages=passages)
-    return [("system", ISREL_BATCH_SYSTEM), ("human", human)]
+    system = ISREL_BATCH_SYSTEM_V2 if prompt == 2 else ISREL_BATCH_SYSTEM
+    return [("system", system), ("human", human)]
 
 
-def isrel_chunk_messages(question: str, chunk: ChunkRecord) -> Messages:
+def isrel_chunk_messages(question: str, chunk: ChunkRecord, prompt: IsrelPrompt = 1) -> Messages:
     human = ISREL_CHUNK_USER.format(question=question, passage=document_block("C1", chunk))
-    return [("system", ISREL_CHUNK_SYSTEM), ("human", human)]
+    system = ISREL_CHUNK_SYSTEM_V2 if prompt == 2 else ISREL_CHUNK_SYSTEM
+    return [("system", system), ("human", human)]
 
 
 @dataclass
@@ -224,14 +308,16 @@ class BatchGrade:
         return not (self.missing or self.unknown or self.duplicate)
 
 
-def grade_batched(question: str, chunks: Sequence[ChunkRecord], llm: LLMClient) -> BatchGrade:
+def grade_batched(
+    question: str, chunks: Sequence[ChunkRecord], llm: LLMClient, prompt: IsrelPrompt = 1
+) -> BatchGrade:
     """One call for all chunks. A chunk left out is relevant (loose, rule 15; D-052); a tag
     decided twice is relevant if any of its decisions says so."""
     out, info = llm.structured(
         "isrel",
         BatchRelevance,
-        isrel_batch_messages(question, chunks),
-        ISREL_BATCH_VERSION,
+        isrel_batch_messages(question, chunks, prompt),
+        isrel_version("batched", prompt),
         label="is_relevant batched",
     )
     return batch_grade(out, len(chunks), info)
@@ -258,28 +344,41 @@ def batch_grade(out: BatchRelevance, n: int, info: CallInfo) -> BatchGrade:
     )
 
 
-def grade_chunk(question: str, chunk: ChunkRecord, llm: LLMClient) -> tuple[bool, CallInfo]:
+def grade_chunk(
+    question: str, chunk: ChunkRecord, llm: LLMClient, prompt: IsrelPrompt = 1
+) -> tuple[bool, CallInfo]:
     out, info = llm.structured(
         "isrel",
         ChunkRelevance,
-        isrel_chunk_messages(question, chunk),
-        ISREL_CHUNK_VERSION,
+        isrel_chunk_messages(question, chunk, prompt),
+        isrel_version("per_chunk", prompt),
         label="is_relevant per_chunk",
     )
     return out.is_relevant, info
 
 
 def grade_per_chunk(
-    question: str, chunks: Sequence[ChunkRecord], llm: LLMClient, workers: int
+    question: str,
+    chunks: Sequence[ChunkRecord],
+    llm: LLMClient,
+    workers: int,
+    prompt: IsrelPrompt = 1,
 ) -> list[tuple[bool, CallInfo]]:
     """One call per chunk, `workers` at a time (rule 12); results keep the chunks' order."""
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        return list(pool.map(lambda c: grade_chunk(question, c, llm), chunks))
+        return list(pool.map(lambda c: grade_chunk(question, c, llm, prompt), chunks))
 
 
-def is_relevant(state: GraphState, *, llm: LLMClient, mode: GradingMode, workers: int) -> dict:
+def is_relevant(
+    state: GraphState,
+    *,
+    llm: LLMClient,
+    mode: GradingMode,
+    workers: int,
+    prompt: IsrelPrompt = 1,
+) -> dict:
     """Keeps the chunks relevant to the user's question (never the search query: the answer
-    is for the question). Routing on zero relevant chunks comes in stage 4.7."""
+    is for the question). Zero relevant chunks lead to a rewrite (rule 2, 4.7)."""
     start = time.perf_counter()
     docs = list(state.get("docs") or [])
     calls = state.get("llm_calls", 0)
@@ -288,7 +387,7 @@ def is_relevant(state: GraphState, *, llm: LLMClient, mode: GradingMode, workers
         return {"relevant_docs": [], "llm_calls": calls, "trace": [entry]}
     question = state["question"]
     if mode == "batched":
-        grade = grade_batched(question, docs, llm)
+        grade = grade_batched(question, docs, llm, prompt)
         flags, infos = grade.flags, [grade.info]
         reason = "batched, one call"
         if grade.missing:
@@ -298,7 +397,7 @@ def is_relevant(state: GraphState, *, llm: LLMClient, mode: GradingMode, workers
         if not grade.parse_ok:
             reason += "; parse failure"
     elif mode == "per_chunk":
-        results = grade_per_chunk(question, docs, llm, workers)
+        results = grade_per_chunk(question, docs, llm, workers, prompt)
         flags, infos = [r for r, _ in results], [i for _, i in results]
         reason = f"per chunk, {len(docs)} calls, {workers} at a time"
     else:
@@ -388,15 +487,32 @@ def resolve_statements(
     return statements, unknown
 
 
-def render_answer(statements: Sequence[DraftStatement], not_covered: Sequence[str]) -> str | None:
+def _plain(text: str) -> str:
+    return normalize_for_match(text).rstrip(" ?.")
+
+
+def _restates(item: str, question: str | None) -> bool:
+    """T04 (D-060): a not-covered item that only repeats the question says nothing."""
+    if not question:
+        return False
+    return _plain(item) == _plain(question)
+
+
+def render_answer(
+    statements: Sequence[DraftStatement],
+    not_covered: Sequence[str],
+    question: str | None = None,
+) -> str | None:
     """SPEC.md:59, built in code: statements in order (the direct answer first), each followed
-    by its locators, then what the documents do not cover. None when there is nothing."""
+    by its locators, then what the documents do not cover (minus items that only restate the
+    question). None when there is nothing."""
     lines = []
     for s in statements:
         locators = list(dict.fromkeys(src.locator for src in s.sources if src.locator))
         lines.append(" ".join([s.text, *locators]))
-    if not_covered:
-        lines.append(f"The documents do not cover: {'; '.join(not_covered)}.")
+    missing = [n for n in not_covered if not _restates(n, question)]
+    if missing:
+        lines.append(f"The documents do not cover: {'; '.join(missing)}.")
     return "\n".join(lines) or None
 
 
@@ -439,7 +555,7 @@ def generate_from_context(state: GraphState, *, llm: LLMClient) -> dict:
     return {
         "statements": statements,
         "not_covered": list(out.not_covered),
-        "answer": render_answer(statements, out.not_covered),
+        "answer": render_answer(statements, out.not_covered, state["question"]),
         "llm_calls": calls + 1,
         "trace": [
             _entry("generate_from_context", f"{len(statements)} statements", reason, start, info)
@@ -610,14 +726,22 @@ def is_sup(state: GraphState, *, llm: LLMClient) -> dict:
         state["question"], state.get("statements") or [], state.get("relevant_docs") or [], llm
     )
     calls = state.get("llm_calls", 0) + (1 if result.info else 0)
-    return {
+    not_covered = list(state.get("not_covered") or [])
+    update = {
         "issup": result.issup,
         "unsupported_claims": result.unsupported_claims,
-        "verified_statements": result.verified,
-        "answer": render_answer(result.verified, state.get("not_covered") or []),
+        "answer": render_answer(result.verified, not_covered, state.get("question")),
         "llm_calls": calls,
         "trace": [_entry("is_sup", result.issup, result.reason, start, result.info)],
     }
+    # D-060: the best pass so far is global; a worse later pass never erases it
+    if len(result.verified) >= len(state.get("verified_statements") or []):
+        update |= {
+            "verified_statements": result.verified,
+            "verified_outcome": result.issup,
+            "verified_not_covered": not_covered,
+        }
+    return update
 
 
 # ---------------------------------------------------------------------- revise_answer
@@ -732,7 +856,184 @@ def is_use(state: GraphState, *, llm: LLMClient) -> dict:
         "trace": [_entry("is_use", out.isuse, out.reason, start, info)],
     }
     if out.isuse == "useful":
+        update["answer_kind"] = "verified"
         update["confidence"] = confidence_for(
             state.get("issup"), state.get("verified_statements") or []
         )
     return update
+
+
+# ------------------------------------------------------------------- rewrite_question
+
+
+class RewriteDecision(BaseModel):
+    retrieval_query: str = Field(
+        description="The new search query, by the rules in the instructions."
+    )
+    reason: str = Field(description="One short sentence on what changed.")
+
+
+Trigger = Literal["zero_relevant", "no_support", "not_useful"]
+
+_TOKEN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.\-/]*[A-Za-z0-9])?")
+_SENTENCE_END = re.compile(r"[.?!]\s*$")
+
+
+def rewrite_trigger(state: GraphState) -> Trigger:
+    """Why the last pass failed, computed in code (D-060): the rewriter never sees why in
+    the model's own words."""
+    if not state.get("relevant_docs"):
+        return "zero_relevant"
+    if state.get("issup") != "fully_supported":
+        return "no_support"
+    return "not_useful"
+
+
+def protected_tokens(text: str) -> list[str]:
+    """Names, numbers and codes the rewrite must keep (SPEC.md:37): tokens with a digit,
+    all-caps tokens of 2+ letters, and capitalized words that do not start a sentence."""
+    out: list[str] = []
+    for m in _TOKEN.finditer(text):
+        tok = m.group()
+        starts = m.start() == 0 or bool(_SENTENCE_END.search(text[: m.start()]))
+        keep = (
+            any(c.isdigit() for c in tok)
+            or (len(tok) >= 2 and tok.isupper())
+            or (len(tok) >= 2 and tok[0].isupper() and not starts)
+        )
+        if keep and tok not in out:
+            out.append(tok)
+    return out
+
+
+def _has_token(token: str, text: str) -> bool:
+    return re.search(rf"(?<![\w-]){re.escape(token)}(?![\w-])", text, re.IGNORECASE) is not None
+
+
+def missing_tokens(question: str, query: str) -> list[str]:
+    """The question's protected tokens that the query leaves out (SPEC.md:37)."""
+    return [t for t in protected_tokens(question) if not _has_token(t, query)]
+
+
+def rewrite_messages(question: str, queries_tried: Sequence[str], trigger: str) -> Messages:
+    queries = "\n".join(f"- {_escape_statement(q)}" for q in queries_tried) or "- (none)"
+    human = REWRITE_USER.format(
+        question=_escape_statement(question), queries=queries, trigger=trigger
+    )
+    return [("system", REWRITE_SYSTEM), ("human", human)]
+
+
+def rewrite_question(state: GraphState, *, llm: LLMClient) -> dict:
+    """A new retrieval_query from the question, the queries tried and the trigger only
+    (rule 9); clears every per-pass field before the next pass (D-010)."""
+    start = time.perf_counter()
+    question = state["question"]
+    tried = list(state.get("queries_tried") or [question])
+    trigger = rewrite_trigger(state)
+    out, info = llm.structured(
+        "rewrite", RewriteDecision, rewrite_messages(question, tried, trigger), REWRITE_VERSION,
+        label="rewrite_question",
+    )  # fmt: skip
+    query = " ".join(out.retrieval_query.split()) or question
+    missing = missing_tokens(question, query)
+    if missing:
+        query = f"{query} {' '.join(missing)}"
+    reason = f"{trigger}: {out.reason}"
+    if missing:
+        reason += f"; kept from the question: {', '.join(missing)}"
+    return {
+        **reset_pass(),
+        "retrieval_query": query,
+        "rewrite_tries": state.get("rewrite_tries", 0) + 1,
+        "queries_tried": [*tried, query],
+        "llm_calls": state.get("llm_calls", 0) + 1,
+        "trace": [_entry("rewrite_question", trigger, reason, start, info)],
+    }
+
+
+# --------------------------------------------------------------------------- fallback
+
+NOT_FOUND = "The documents in this collection do not answer this question. Searched for: {queries}."
+
+
+def fallback(state: GraphState, *, max_revisions: int) -> dict:
+    """The last step when a cap or the call limit is reached (SPEC.md:38). No LLM call: it
+    shows only the best pass's verified statements (rule 3), or a not-found message that
+    says what was searched (D-007). Confidence (D-060): medium for a partial answer that hit
+    the revision cap, low for everything else."""
+    start = time.perf_counter()
+    verified = list(state.get("verified_statements") or [])
+    if verified:
+        answer = render_answer(
+            verified, state.get("verified_not_covered") or [], state.get("question")
+        )
+        at_cap = (
+            state.get("verified_outcome") == "partially_supported"
+            and state.get("revise_tries", 0) >= max_revisions
+        )
+        kind, confidence = "partial", "medium" if at_cap else "low"
+        reason = f"{len(verified)} verified statements shown"
+    else:
+        tried = list(dict.fromkeys(state.get("queries_tried") or [state["question"]]))
+        answer = NOT_FOUND.format(queries="; ".join(f'"{q}"' for q in tried))
+        kind, confidence = "not_found", "low"
+        reason = f"nothing verified; {len(tried)} queries tried"
+    return {
+        "answer": answer,
+        "answer_kind": kind,
+        "confidence": confidence,
+        "trace": [_entry("fallback", kind, reason, start)],
+    }
+
+
+# ------------------------------------------------------------------- split_comparison
+
+
+class Target(BaseModel):
+    name: str = Field(description="The target's short name, by the rules in the instructions.")
+    sub_question: str = Field(
+        description="A standalone question about this target only, by the rules in the "
+        "instructions."
+    )
+
+
+class ComparisonSplit(BaseModel):
+    targets: list[Target] = Field(description="The things the question compares, in order.")
+
+
+def split_messages(question: str) -> Messages:
+    return [
+        ("system", SPLIT_SYSTEM),
+        ("human", SPLIT_USER.format(question=_escape_statement(question))),
+    ]
+
+
+def split_comparison(state: GraphState, *, llm: LLMClient, max_targets: int) -> dict:
+    """A comparison question becomes one sub-question per target (rule 18, D-060). It sees
+    only the user's question. Fewer than 2 targets: the retrieve step runs one lookup."""
+    start = time.perf_counter()
+    out, info = llm.structured(
+        "splitter", ComparisonSplit, split_messages(state["question"]), SPLIT_VERSION,
+        label="split_comparison",
+    )  # fmt: skip
+    names: list[str] = []
+    subs: list[str] = []
+    seen: set[str] = set()
+    for t in out.targets:
+        key = normalize_for_match(t.name)
+        if not key or key in seen or not t.sub_question.strip():
+            continue
+        seen.add(key)
+        names.append(t.name.strip())
+        subs.append(t.sub_question.strip())
+    names, subs = names[:max_targets], subs[:max_targets]
+    if len(subs) < 2:
+        decision, reason, subs = "1 target", "fewer than 2 targets; one lookup search", []
+    else:
+        decision, reason = f"{len(subs)} targets", "; ".join(names)
+    return {
+        "comparison_targets": names,
+        "sub_questions": subs,
+        "llm_calls": state.get("llm_calls", 0) + 1,
+        "trace": [_entry("split_comparison", decision, reason, start, info)],
+    }

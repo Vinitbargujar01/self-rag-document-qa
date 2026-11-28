@@ -50,3 +50,11 @@ def test_a_statement_without_a_valid_source_gets_no_invented_locator() -> None:
 
 def test_nothing_to_say_renders_as_none() -> None:
     assert render_answer([], []) is None
+
+
+def test_not_covered_restating_question_dropped() -> None:  # T04 (D-060)
+    s = DraftStatement("Thirty days.", [src("C1", "a", "[a.pdf, p.2]")])
+    out = render_answer([s], ["How long is the warranty?"], question="how long is the warranty")
+    assert out == "Thirty days. [a.pdf, p.2]"
+    kept = render_answer([s], ["the penalty"], question="how long is the warranty")
+    assert kept.endswith("The documents do not cover: the penalty.")

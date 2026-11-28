@@ -35,9 +35,19 @@ class RerankingRetriever:
         self.text_field = text_field  # "text" = body; "embed_text" = title + section + body
 
     def search(
-        self, owner_id: str, collection_id: str, query: str, k: int
+        self,
+        owner_id: str,
+        collection_id: str,
+        query: str,
+        k: int,
+        doc_ids: list[str] | None = None,
     ) -> list[tuple[ChunkRecord, float]]:
-        pool = [c for c, _ in self.base.search(owner_id, collection_id, query, self.candidates)]
+        pool = [
+            c
+            for c, _ in self.base.search(
+                owner_id, collection_id, query, self.candidates, doc_ids=doc_ids
+            )
+        ]
         if not pool:
             return []
         scores = [

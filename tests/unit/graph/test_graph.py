@@ -32,9 +32,11 @@ class FixedRetriever:
     def __init__(self, ids: list[str]) -> None:
         self.ids = ids
         self.calls: list[tuple[str, str, str, int]] = []
+        self.doc_ids_seen: list[list[str] | None] = []
 
-    def search(self, owner_id, collection_id, query, k):
+    def search(self, owner_id, collection_id, query, k, doc_ids=None):
         self.calls.append((owner_id, collection_id, query, k))
+        self.doc_ids_seen.append(doc_ids)
         return [(rec(i), 1.0 / (n + 1)) for n, i in enumerate(self.ids[:k])]
 
 
@@ -128,10 +130,11 @@ def test_retrieve_searches_with_the_retrieval_query_not_the_question() -> None: 
     assert update["trace"][0]["node"] == "retrieve" and update["trace"][0]["decision"] == "2 chunks"
 
 
-def test_overview_and_comparison_say_their_own_path_comes_in_4_8() -> None:
-    state = {**initial_state("q?", owner_id="u1", collection_id="c1"), "intent": "comparison"}
-    reason = retrieve(state, retriever=FixedRetriever(["c1"]), k=5)["trace"][0]["reason"]
-    assert "4.8" in reason
+def test_overview_without_summaries_wired_runs_the_lookup_search() -> None:  # 4.8 landed
+    state = {**initial_state("q?", owner_id="u1", collection_id="c1"), "intent": "overview"}
+    update = retrieve(state, retriever=FixedRetriever(["c1"]), k=5)
+    assert [c.chunk_id for c in update["docs"]] == ["c1"]
+    assert "4.8" not in update["trace"][0]["reason"]
 
 
 # ------------------------------------------------------------------------------ graph
@@ -259,12 +262,20 @@ Q = "What is the notice period?"
 def test_the_default_graph_wires_is_sup_revise_and_is_use(answer_llm) -> None:
     app, _ = full_graph(answer_llm, checking([]))
     drawn = app.get_graph()
-    assert {"is_sup", "revise_answer", "is_use"} <= set(drawn.nodes)
+    assert {"is_sup", "revise_answer", "is_use", "rewrite_question", "fallback",
+            "split_comparison"} <= set(drawn.nodes)  # fmt: skip
     edges = {(e.source, e.target) for e in drawn.edges}
     assert {("generate_from_context", "is_sup"), ("revise_answer", "is_sup"),
-            ("is_use", "__end__")} <= edges  # fmt: skip
+            ("rewrite_question", "retrieve"), ("split_comparison", "retrieve"),
+            ("fallback", "__end__")} <= edges  # fmt: skip
     conditional = {(e.source, e.target) for e in drawn.edges if e.conditional}
-    assert {("is_sup", "is_use"), ("is_sup", "revise_answer"), ("is_sup", "__end__")} <= conditional
+    assert {("analyze_query", "split_comparison"),
+            ("is_relevant", "generate_from_context"), ("is_relevant", "rewrite_question"),
+            ("is_relevant", "fallback"),
+            ("is_sup", "is_use"), ("is_sup", "revise_answer"), ("is_sup", "rewrite_question"),
+            ("is_sup", "fallback"),
+            ("is_use", "__end__"), ("is_use", "rewrite_question"), ("is_use", "fallback")
+            } <= conditional  # fmt: skip
 
 
 def test_a_fully_supported_answer_is_checked_for_use_and_gets_confidence(answer_llm) -> None:
@@ -276,14 +287,16 @@ def test_a_fully_supported_answer_is_checked_for_use_and_gets_confidence(answer_
     assert out["answer"] == "One. [a.pdf, p.2]\nTwo. [a.pdf, p.2]" and out["llm_calls"] == 5
 
 
-def test_a_partial_answer_is_revised_at_most_twice_then_stops(answer_llm) -> None:  # D-002
-    partial = ("partially_supported", ["S1"])
+def test_a_partial_answer_is_revised_at_most_twice_then_falls_back_medium(answer_llm) -> None:
+    partial = ("partially_supported", ["S1"])  # D-002, owner decision 1 (D-060)
     app, backend = full_graph(answer_llm, checking([partial, partial, partial]))
     out = app.invoke(initial_state(Q, owner_id="u1", collection_id="c1"))
     path = [e["node"] for e in out["trace"]]
-    assert path[4:] == ["is_sup", "revise_answer", "is_sup", "revise_answer", "is_sup"]
+    assert path[4:] == ["is_sup", "revise_answer", "is_sup", "revise_answer", "is_sup",
+                        "fallback"]  # fmt: skip
     assert out["revise_tries"] == 2 and "is_use" not in path
-    assert out.get("confidence") is None  # 4.7 decides confidence after a cap
+    assert out["confidence"] == "medium" and out["answer_kind"] == "partial"
+    assert out["answer"] == "Two (rev 1). [a.pdf, p.2]"  # the last pass's verified statement
 
 
 def test_a_revision_that_fixes_the_answer_goes_on_to_is_use(answer_llm) -> None:
@@ -294,8 +307,147 @@ def test_a_revision_that_fixes_the_answer_goes_on_to_is_use(answer_llm) -> None:
     assert out["revise_tries"] == 1 and out["isuse"] == "useful"
 
 
-def test_no_support_stops_without_revising(answer_llm) -> None:  # 4.7 adds the rewrite
-    app, _ = full_graph(answer_llm, checking([("no_support", [])]))
-    out = app.invoke(initial_state(Q, owner_id="u1", collection_id="c1"))
-    assert [e["node"] for e in out["trace"]][-1] == "is_sup" and out["issup"] == "no_support"
-    assert out["answer"] is None  # nothing verified, nothing covered: no answer shown
+def test_no_support_rewrites_without_revising(answer_llm) -> None:  # SPEC.md:40
+    out, path, _ = run(answer_llm, scripted(issup=["no_support", "fully_supported"]))
+    assert "revise_answer" not in path and path.count("rewrite_question") == 1
+    assert path[path.index("rewrite_question") + 1] == "retrieve"
+    assert out["rewrite_tries"] == 1 and out["answer_kind"] == "verified"
+
+
+def test_retrieve_passes_the_selected_documents() -> None:  # D-051 deadline (4.8)
+    retriever = FixedRetriever(["c1"])
+    state = {**initial_state("q?", owner_id="u1", collection_id="c1", doc_ids=["d1"]),
+             "intent": "lookup"}  # fmt: skip
+    retrieve(state, retriever=retriever, k=5)
+    assert retriever.doc_ids_seen == [["d1"]]
+
+
+# ------------------------------------------------- 4.7 and 4.8 full paths (D-060)
+
+
+class PassRetriever:
+    """Different chunks for every search, so no LLM answer is ever served from the cache."""
+
+    def __init__(self, per_search: int = 2) -> None:
+        self.n, self.per_search, self.queries = 0, per_search, []
+
+    def search(self, owner_id, collection_id, query, k, doc_ids=None):
+        self.queries.append(query)
+        self.n += 1
+        ids = [f"p{self.n}x{i}" for i in range(min(k, self.per_search))]
+        return [(rec(i), 1.0) for i in ids]
+
+
+def scripted(isrel=(), issup=(), isuse=(), targets=None):
+    """Fake LLM: answers per schema from scripts, in order; the last value repeats."""
+    from app.graph.nodes import ComparisonSplit, RewriteDecision, Target
+
+    scripts = {"isrel": list(isrel), "issup": list(issup), "isuse": list(isuse)}
+    counter = {"rewrite": 0}
+
+    def take(name, default):
+        s = scripts[name]
+        return s.pop(0) if len(s) > 1 else (s[0] if s else default)
+
+    def respond(schema, messages):
+        if schema.__name__ == "AnalyzeDecision":
+            q = messages[-1][1]
+            intent = (
+                "comparison" if "Compare" in q else "overview" if "Summarize" in q else "lookup"
+            )
+            return schema(intent=intent, reason="stub")
+        if schema is BatchRelevance:
+            n = messages[-1][1].count("</document>")
+            keep = take("isrel", True)
+            return schema(decisions=[TagDecision(tag=f"C{i}", is_relevant=keep)
+                                     for i in range(1, n + 1)])  # fmt: skip
+        if schema is GeneratedAnswer:
+            return schema(statements=[Statement(text="One.", sources=[Source(tag="C1",
+                          quote="text")])], not_covered=[])  # fmt: skip
+        if schema is SupportDecision:
+            verdict = take("issup", "fully_supported")
+            return schema(issup=verdict, unsupported_claims=[], unsupported_statements=[])
+        if schema is UseDecision:
+            return schema(isuse=take("isuse", "useful"), reason="stub")
+        if schema is RewriteDecision:
+            counter["rewrite"] += 1
+            return schema(retrieval_query=f"rewritten {counter['rewrite']}", reason="stub")
+        if schema is ComparisonSplit:
+            names = targets or ["A", "B"]
+            return schema(targets=[Target(name=t, sub_question=f"about {t}?") for t in names])
+        raise AssertionError(schema)
+
+    return respond
+
+
+def run(answer_llm, respond, question=Q, retriever=None, **deps_extra):
+    llm, backend = answer_llm(FakeAnswerBackend(respond=respond))
+    retriever = retriever or PassRetriever()
+    deps = GraphDeps(llm=llm, retriever=retriever, list_documents=DocList(), k=5, **deps_extra)
+    out = build_graph(deps).invoke(initial_state(question, owner_id="u1", collection_id="c1"),
+                                   {"recursion_limit": 50})  # fmt: skip
+    return out, [e["node"] for e in out["trace"]], retriever
+
+
+def test_zero_relevant_then_relevant_is_verified(answer_llm) -> None:  # rule 2
+    out, path, retriever = run(answer_llm, scripted(isrel=[False, True]))
+    assert path[:5] == ["analyze_query", "retrieve", "is_relevant", "rewrite_question", "retrieve"]
+    assert retriever.queries == [Q, "rewritten 1"]  # rule 1: the first search is the question
+    assert out["answer_kind"] == "verified" and out["isuse"] == "useful"
+
+
+def test_zero_relevant_twice_ends_not_found(answer_llm) -> None:  # Review Focus 1
+    out, path, _ = run(answer_llm, scripted(isrel=[False]))
+    assert path.count("rewrite_question") == 2 and path[-1] == "fallback"
+    assert out["answer_kind"] == "not_found" and out["confidence"] == "low"
+    assert "rewritten 1" in out["answer"] and "rewritten 2" in out["answer"] and Q in out["answer"]
+    assert out["llm_calls"] == 6  # analyze + 3 IsREL + 2 rewrites
+
+
+def test_not_useful_rewrites_then_falls_back_low(answer_llm) -> None:
+    out, path, _ = run(answer_llm, scripted(isuse=["not_useful"]))
+    assert path.count("rewrite_question") == 2 and path[-1] == "fallback"
+    assert out["answer_kind"] == "partial" and out["confidence"] == "low"
+    assert out["answer"].startswith("One.")  # verified statements only (rule 3)
+
+
+def test_the_call_limit_is_never_passed(answer_llm) -> None:  # rule 13
+    scripts = [
+        scripted(isrel=[False]),
+        scripted(issup=["no_support"]),
+        scripted(issup=["partially_supported"]),
+        scripted(isuse=["not_useful"]),
+        scripted(
+            issup=[
+                "partially_supported",
+                "partially_supported",
+                "partially_supported",
+                "no_support",
+            ]
+        ),  # fmt: skip
+    ]
+    for limit in (20, 8, 5):
+        for respond in scripts:
+            for question in (Q, "Compare A and B"):  # comparison spends one split call
+                out, path, _ = run(answer_llm, respond, question=question, max_llm_calls=limit)
+                assert out["llm_calls"] <= limit, (limit, path)
+                assert path[-1] in {"is_use", "fallback"}, path
+
+
+def test_overview_end_to_end_uses_the_summaries(answer_llm) -> None:
+    from app.ingestion.embed import FakeEmbedder
+    from app.retrieval.overview import OverviewPaths, SummaryDoc
+
+    doc = SummaryDoc("d1", "u1", "c1", "a.pdf", [(0, "One text about a.", [{"page": 1}])])
+    paths = OverviewPaths(lambda o, c, d: [doc], FakeEmbedder(), min_score=0.0, margin=0.0,
+                          per_doc=5)  # fmt: skip
+    out, path, retriever = run(answer_llm, scripted(), question="Summarize a.pdf", overview=paths)
+    assert retriever.queries == [] and out["docs"][0].chunk_id == "sum:d1:0"
+    assert out["answer"] == "One. [a.pdf, p.1]" and out["answer_kind"] == "verified"
+
+
+def test_comparison_end_to_end_searches_each_target(answer_llm) -> None:
+    out, path, retriever = run(answer_llm, scripted(), question="Compare A and B")
+    assert path[:3] == ["analyze_query", "split_comparison", "retrieve"]
+    assert retriever.queries == ["about A?", "about B?"]
+    assert len(out["docs"]) == 4 and out["answer_kind"] == "verified"

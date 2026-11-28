@@ -40,7 +40,7 @@ class FixedRetriever:
         self.pages_by_query = {text_of(k): v for k, v in pages_by_id.items()}
         self.calls: list[tuple[str, int]] = []
 
-    def search(self, owner_id, collection_id, query, k):
+    def search(self, owner_id, collection_id, query, k, doc_ids=None):
         self.calls.append((query, k))
         return [(chunk(p), 1.0 / (i + 1)) for i, p in enumerate(self.pages_by_query[query][:k])]
 

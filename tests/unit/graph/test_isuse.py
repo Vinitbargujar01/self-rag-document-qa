@@ -82,3 +82,12 @@ def test_an_empty_answer_is_not_useful_without_a_call(answer_llm) -> None:
     out = is_use(state_with(None, []), llm=llm)
     assert backend.calls == [] and out["isuse"] == "not_useful" and out["llm_calls"] == 5
     assert out.get("confidence") is None and out["trace"][0]["tokens"] == 0
+
+
+def test_a_useful_answer_is_marked_verified(answer_llm) -> None:  # D-060 answer_kind
+    llm, _ = answer_llm(FakeAnswerBackend(respond=use()))
+    out = is_use(state_with("The notice period is thirty days.", [stmt("k1")]), llm=llm)
+    assert out["answer_kind"] == "verified"
+    llm, _ = answer_llm(FakeAnswerBackend(respond=use("not_useful")))
+    out = is_use(state_with("Fees are waived.", [stmt("k1")]), llm=llm)  # not a cache hit
+    assert out["isuse"] == "not_useful" and "answer_kind" not in out

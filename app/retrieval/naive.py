@@ -112,11 +112,18 @@ class NaiveRetriever:
         self._by_id = {c.chunk_id: c for c in chunks}
 
     def search(
-        self, owner_id: str, collection_id: str, query: str, k: int
+        self,
+        owner_id: str,
+        collection_id: str,
+        query: str,
+        k: int,
+        doc_ids: list[str] | None = None,
     ) -> list[tuple[ChunkRecord, float]]:
         vector = self.embedder.embed_query(query)
         out: list[tuple[ChunkRecord, float]] = []
-        for chunk_id, score in self.vectors.query(owner_id, collection_id, vector, k):
+        for chunk_id, score in self.vectors.query(
+            owner_id, collection_id, vector, k, document_ids=doc_ids
+        ):
             record = self._by_id.get(chunk_id)
             if record is None:
                 raise IndexMismatchError(f"vector {chunk_id} has no chunk record")

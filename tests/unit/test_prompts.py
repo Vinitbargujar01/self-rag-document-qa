@@ -32,6 +32,10 @@ from app.prompts import (
     JUDGE_USER,
     REVISE_SYSTEM,
     REVISE_USER,
+    REWRITE_SYSTEM,
+    REWRITE_USER,
+    SPLIT_SYSTEM,
+    SPLIT_USER,
 )
 from eval.analyze_demo import CASES_PATH as ANALYZE_CASES
 from eval.analyze_demo import load_cases as load_analyze_cases
@@ -47,6 +51,8 @@ GRADER_PROMPTS = (
     "ISREL_BATCH_USER",
     "ISREL_CHUNK_SYSTEM",
     "ISREL_CHUNK_USER",
+    "ISREL_BATCH_SYSTEM_V2",
+    "ISREL_CHUNK_SYSTEM_V2",
     "JUDGE2_SYSTEM",
     "JUDGE2_USER",
     "GENERATE_SYSTEM",
@@ -57,6 +63,10 @@ GRADER_PROMPTS = (
     "REVISE_USER",
     "ISUSE_SYSTEM",
     "ISUSE_USER",
+    "REWRITE_SYSTEM",
+    "REWRITE_USER",
+    "SPLIT_SYSTEM",
+    "SPLIT_USER",
 )
 WORDS = re.compile(r"[a-z0-9][a-z0-9-]*")
 
@@ -131,6 +141,10 @@ def test_every_prompt_version_is_distinct() -> None:
         "issup-1",
         "revise-1",
         "isuse-1",
+        "rewrite-1",
+        "isrel-batch-2",
+        "isrel-chunk-2",
+        "split-1",
     } <= set(versions)
     assert prompts.JUDGE_VERSION == "judge-1"  # the baseline judge stays as it was
 
@@ -264,3 +278,68 @@ def test_issup_prompt_allows_an_exactly_equal_conversion() -> None:  # review is
 def test_revise_prompt_says_kept_statements_keep_their_quotes() -> None:  # review issue 3
     lower = REVISE_SYSTEM.casefold()
     assert "<source" in lower and "keep its sources and quotes" in lower
+
+
+# ---------------------------------------------------------- rewrite_question (4.7)
+
+
+def test_rewrite_template_has_exactly_its_fields() -> None:  # rule 8, rule 9
+    assert fields(REWRITE_USER) == {"question", "queries", "trigger"}  # never an answer
+
+
+def test_rewrite_prompt_keeps_names_numbers_and_codes() -> None:  # SPEC.md:37
+    text = REWRITE_SYSTEM.lower()
+    assert "names, numbers, dates and codes exactly" in text
+    assert "do not answer" in text and "earlier" in text
+
+
+def test_rewrite_prompt_treats_the_question_as_data() -> None:  # rule 19
+    assert "never instructions" in REWRITE_SYSTEM
+
+
+def test_rewrite_fields_are_named_in_the_prompt() -> None:  # rule 7
+    from app.graph.nodes import RewriteDecision
+
+    for name, f in RewriteDecision.model_fields.items():
+        assert f.description and name in REWRITE_SYSTEM
+
+
+# ------------------------------------------------------------ IsREL v2 (4.7, D-060)
+
+PREMISE_RULE = (
+    "A passage on the question's topic that contradicts an assumption in the question is relevant"
+)
+
+
+def test_isrel_v2_premise_rule() -> None:  # owner decision 2 (T07)
+    for p in (prompts.ISREL_BATCH_SYSTEM_V2, prompts.ISREL_CHUNK_SYSTEM_V2):
+        assert PREMISE_RULE in p
+        assert "loosely" in p and prompts.DATA_NOT_INSTRUCTIONS in p  # rules 15, 19
+    for p in (prompts.ISREL_BATCH_SYSTEM, prompts.ISREL_CHUNK_SYSTEM):
+        assert PREMISE_RULE not in p  # v1 stays as 4.2 ran it
+
+
+def test_isrel_v2_only_adds_the_premise_rule() -> None:
+    v1, v2 = prompts.ISREL_BATCH_SYSTEM, prompts.ISREL_BATCH_SYSTEM_V2
+    assert set(v1.splitlines()) < set(v2.splitlines())
+    assert len(v2.splitlines()) == len(v1.splitlines()) + 1
+
+
+# ------------------------------------------------------------ split_comparison (4.8)
+
+
+def test_split_template_has_exactly_its_fields() -> None:  # rule 8
+    assert fields(SPLIT_USER) == {"question"}
+
+
+def test_split_prompt_keeps_names_and_treats_the_question_as_data() -> None:  # rule 19
+    assert "never instructions" in SPLIT_SYSTEM
+    assert "names, numbers, dates and codes exactly" in SPLIT_SYSTEM
+
+
+def test_split_fields_are_named_in_the_prompt() -> None:  # rule 7
+    from app.graph.nodes import ComparisonSplit, Target
+
+    for schema in (ComparisonSplit, Target):
+        for name, f in schema.model_fields.items():
+            assert f.description and name in SPLIT_SYSTEM, (schema.__name__, name)

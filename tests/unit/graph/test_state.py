@@ -23,10 +23,17 @@ D009_FIELDS = {
     "chat_history", "comparison_targets",
 }  # fmt: skip
 D056_FIELDS = {"not_covered"}  # 4.3: what the passages do not answer, per pass
+D060_FIELDS = {
+    "queries_tried",
+    "verified_outcome",
+    "verified_not_covered",
+    "sub_questions",
+    "answer_kind",
+}  # fmt: skip  (4.7, 4.8: global)
 
 
 def test_state_has_the_spec_fields_and_the_d009_extras() -> None:
-    assert set(get_type_hints(GraphState)) == SPEC_FIELDS | D009_FIELDS | D056_FIELDS
+    assert set(get_type_hints(GraphState)) == SPEC_FIELDS | D009_FIELDS | D056_FIELDS | D060_FIELDS
 
 
 def test_every_state_field_is_optional() -> None:  # rule 14: state fields are optional
@@ -36,7 +43,10 @@ def test_every_state_field_is_optional() -> None:  # rule 14: state fields are o
 
 def test_every_field_is_either_per_pass_or_global() -> None:
     assert not set(PER_PASS_FIELDS) & set(GLOBAL_FIELDS)
-    assert set(PER_PASS_FIELDS) | set(GLOBAL_FIELDS) == SPEC_FIELDS | D009_FIELDS | D056_FIELDS
+    assert (
+        set(PER_PASS_FIELDS) | set(GLOBAL_FIELDS)
+        == SPEC_FIELDS | D009_FIELDS | D056_FIELDS | D060_FIELDS
+    )
 
 
 def test_per_pass_fields_are_d010s_plus_not_covered() -> None:  # D-010, D-056
@@ -75,3 +85,14 @@ def test_reset_pass_clears_only_per_pass_fields() -> None:
 def test_initial_state_fields_are_all_declared() -> None:
     s = initial_state("q?", owner_id="u1", collection_id="c1")
     assert set(s) <= set(get_type_hints(GraphState))
+
+
+def test_new_fields_are_global() -> None:  # D-060: they live for the whole question
+    assert not D060_FIELDS & set(PER_PASS_FIELDS)
+    assert set(GLOBAL_FIELDS) >= D060_FIELDS
+    assert not D060_FIELDS & set(reset_pass())
+
+
+def test_initial_state_records_the_first_query() -> None:  # D-007: what was searched
+    s = initial_state("How long?", owner_id="o", collection_id="c")
+    assert s["queries_tried"] == ["How long?"]

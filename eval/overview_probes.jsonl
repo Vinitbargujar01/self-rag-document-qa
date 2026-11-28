@@ -1,0 +1,12 @@
+{"id": "OP01", "question": "Give me a summary of the purifier user manual.", "mode": "document", "file_name": "halcyon7_user_manual.docx"}
+{"id": "OP02", "question": "What is the guide for the purifier's owners about?", "mode": "document", "file_name": "halcyon7_user_manual.docx"}
+{"id": "OP03", "question": "What is the staff handbook for the transit operator about?", "mode": "document", "file_name": "northbridge_transit_handbook.pdf"}
+{"id": "OP04", "question": "Summarize the Northbridge handbook for me.", "mode": "document", "file_name": "northbridge_transit_handbook.pdf"}
+{"id": "OP05", "question": "Give me the gist of the lake survey notes.", "mode": "document", "file_name": "lake_orvane_field_notes.md"}
+{"id": "OP06", "question": "What did the field team write down at Lake Orvane, in short?", "mode": "document", "file_name": "lake_orvane_field_notes.md"}
+{"id": "OP07", "question": "Summarize the plant's maintenance log.", "mode": "document", "file_name": "px114_maintenance_log.txt"}
+{"id": "OP08", "question": "What does the PX-114 log record, broadly?", "mode": "document", "file_name": "px114_maintenance_log.txt"}
+{"id": "OP09", "question": "Give me a quick tour of everything I uploaded.", "mode": "collection", "file_name": null}
+{"id": "OP10", "question": "What kinds of material are stored here?", "mode": "collection", "file_name": null}
+{"id": "OP11", "question": "Briefly, what is in this set of files as a whole?", "mode": "collection", "file_name": null}
+{"id": "OP12", "question": "Summarize what the user manual and the maintenance log say about filters.", "mode": "search", "file_name": null}

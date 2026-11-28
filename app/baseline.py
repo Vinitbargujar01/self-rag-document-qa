@@ -58,7 +58,12 @@ class BaselineResult:
 
 class Retriever(Protocol):
     def search(
-        self, owner_id: str, collection_id: str, query: str, k: int
+        self,
+        owner_id: str,
+        collection_id: str,
+        query: str,
+        k: int,
+        doc_ids: list[str] | None = None,
     ) -> list[tuple[ChunkRecord, float]]: ...
 
 
