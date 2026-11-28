@@ -232,6 +232,26 @@ GENERATE_SYSTEM = (
 )
 GENERATE_USER = "Question: {question}\n\nPassages:\n{passages}"
 
+# generate-2 (Phase 4 follow-up, D-062): a premise the passages contradict is corrected, not
+# listed as missing (T07: a wrong name for a role was reported as "not mentioned"). v1 stays
+# as 4.3 to 4.8 ran it.
+GENERATE_V2_VERSION = "generate-2"
+GENERATE_SYSTEM_V2 = GENERATE_SYSTEM.replace(
+    "- If the question assumes something that the passages contradict, say so in a statement "
+    "and cite the passage that contradicts it.\n",
+    "- If the question names a person, value, date or event that the passages give "
+    "differently (for example a different person in a role, a different amount or a "
+    "different outcome), the assumption is contradicted, not missing: write a statement "
+    "that says what the passages state instead, cite that passage, and then answer the rest "
+    "of the question from the passages.\n"
+    "- Every statement needs at least one source; a statement without a source is "
+    "removed before the answer is shown.\n",
+).replace(
+    "including anything the question assumes that the passages never mention.",
+    "including anything the question assumes that the passages never mention and no "
+    "passage contradicts.",
+)
+
 # ----------------------------------------------------------------- is_sup (Phase 4.4)
 # IsSUP: strict, claim-level support (rule 15), after the code check (rule 17). Each
 # statement is judged only against the passages it cites (D-058).

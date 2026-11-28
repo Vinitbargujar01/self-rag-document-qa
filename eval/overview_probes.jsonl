@@ -10,3 +10,11 @@
 {"id": "OP10", "question": "What kinds of material are stored here?", "mode": "collection", "file_name": null}
 {"id": "OP11", "question": "Briefly, what is in this set of files as a whole?", "mode": "collection", "file_name": null}
 {"id": "OP12", "question": "Summarize what the user manual and the maintenance log say about filters.", "mode": "search", "file_name": null}
+{"id": "OP13", "question": "What is the company's yearly report about, in brief?", "mode": "document", "file_name": "velmora_annual_report_2025.pdf"}
+{"id": "OP14", "question": "Summarize Velmora's 2025 results report.", "mode": "document", "file_name": "velmora_annual_report_2025.pdf"}
+{"id": "OP15", "question": "Give me the main points of the purifier instructions.", "mode": "document", "file_name": "halcyon7_user_manual.docx"}
+{"id": "OP16", "question": "What does the employee handbook cover overall?", "mode": "document", "file_name": "northbridge_transit_handbook.pdf"}
+{"id": "OP17", "question": "Can you sum up all of my documents?", "mode": "collection", "file_name": null}
+{"id": "OP18", "question": "Overall, what subjects does this library of files deal with?", "mode": "collection", "file_name": null}
+{"id": "OP19", "question": "Summarize what the annual report and the maintenance log say about the plant.", "mode": "search", "file_name": null}
+{"id": "OP20", "question": "Summarize what the field notes and the user manual say about water quality.", "mode": "search", "file_name": null}

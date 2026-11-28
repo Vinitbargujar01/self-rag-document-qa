@@ -143,3 +143,17 @@ def test_document_text_is_escaped_in_the_generation_prompt() -> None:  # rule 19
     human = generate_messages("q?", [evil])[-1][1]
     assert human.count("</document>") == 1 and human.count("<document") == 1
     assert "&lt;/document>" in human and "&lt;document" in human
+
+
+# ------------------------------------------- generate-2: premise correction (follow-up)
+
+
+def test_generate_v2_is_used_when_asked(answer_llm) -> None:
+    from app.graph.nodes import generate_from_context, generate_messages
+    from app.prompts import GENERATE_SYSTEM, GENERATE_SYSTEM_V2
+
+    assert generate_messages("q?", RELEVANT)[0][1] == GENERATE_SYSTEM  # default v1
+    assert generate_messages("q?", RELEVANT, prompt=2)[0][1] == GENERATE_SYSTEM_V2
+    llm, backend = answer_llm(FakeAnswerBackend(respond=answer()))
+    generate_from_context(state_with(RELEVANT, question="v2 q?"), llm=llm, prompt=2)
+    assert backend.calls[0][1][0][1] == GENERATE_SYSTEM_V2

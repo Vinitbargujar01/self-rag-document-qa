@@ -114,10 +114,13 @@ def load_isuse_cases(path: Path = ISUSE_CASES) -> list[IsUseCase]:
 
 
 def check_cap(max_flash: int | None) -> None:
-    if max_flash is None or not 0 <= max_flash <= STAGE_MAX_FLASH:
-        raise ValueError(
-            f"flash-lite cap must be between 0 and {STAGE_MAX_FLASH} (got {max_flash})"
-        )
+    """Group 2 is closed (D-059) and its results are final. The default graph is now the
+    full 4.8 graph, whose rewrites and split this runner's worst case does not reserve, so a
+    live re-run is refused; the dry run still works (D-062 review fix)."""
+    raise ValueError(
+        f"stage 4.4-4.6 is closed (D-059): no live re-run (asked for --max-flash {max_flash}); "
+        "use --dry-run"
+    )
 
 
 def _prepare(results_dir: Path, name: str, stage: str) -> tuple[Path, RunReport]:

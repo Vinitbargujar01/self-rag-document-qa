@@ -232,7 +232,7 @@ splitting "compare X and Y" by string rules breaks on real wording.
 - Dry run: `... uv run python scripts/demo_group3.py --dry-run`; live: see the script's
   docstring (retries 0, D-043).
 
-## Results (live, 2026-11-28 PT; the scripts counted 1 + 38 + 40 = 79 flash-lite requests, 1 failure; `usage.py` shows 78 for the day, the summary request is not in its day row)
+## Results (live, 2026-11-28 PT; 1 + 37 + 40 = 78 flash-lite requests, 1 failure; matches `usage.py --attempts`)
 | part | result | gate |
 |---|---|---|
 | report summary retry | done, 1 request | - |
@@ -302,7 +302,7 @@ The Self-RAG graph is complete: analyze -> (chat | [split] -> retrieve -> IsREL 
 -> IsSUP -> revise / IsUSE -> rewrite / fallback). Every shown statement is verified in code
 and by a strict check; every path ends in a verified answer or a not-found message; every
 intent has its own retrieval. Requests in Phase 4 groups: group 1: 67 flash-lite (40 + 18 + 9) and 7 Gemma; group 2: 60;
-group 3: 79. Open for later phases: T07 premise correction in generation, the revision loop
+group 3: 78 (corrected from 79 in the Phase 4 follow-up: the cases sent 37, not 38). Open for later phases: T07 premise correction in generation, the revision loop
 live, overview thresholds, `build_retriever` to `app/retrieval/` before Phase 6, chat
 history (Phase 5).
 
@@ -310,3 +310,19 @@ history (Phase 5).
 Phase 4 (groups 4.1 to 4.8) approved by the owner in chat on 2026-11-28 ("do what is best",
 after the report and the T07 question), D-061. T07's safe "not found" is accepted as an open
 item; F02 was skipped by a 503 and not retried. Merged into `main` with `--no-ff`.
+
+# Phase 4 follow-up (D-062, 2026-11-28)
+| check | result |
+|---|---|
+| generate-2 premise cases | 5/6 (GP06 missed) |
+| generate-2 regular cases | 2/2 |
+| revision loop, live | 3/3: each revised once, wrong value fixed, supported fact kept |
+| fresh rewrite cases | 9/10 (RF08: "PX-114" written "PX114", repaired in code) |
+| T04 through the graph (generate-2) | not verified: IsSUP rejected the correction 3 times |
+| T07 through the graph (generate-2) | partial, medium: headcount 268 -> 312 cited; the CEO correction rejected |
+
+38 requests, 0 failures. **generate-2 not adopted** (D-062 rule: T04 must stay verified);
+`generate_prompt` is back to 1. The finding: the generator can now write the correction, but
+the strict IsSUP check rejects a statement that names the false value, because that value is
+not in the passage. The fix belongs in IsSUP and needs its own labelled cases and live check.
+The revision loop is now proven live (open item closed).

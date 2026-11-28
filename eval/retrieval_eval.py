@@ -21,11 +21,10 @@ from pydantic import BaseModel, ConfigDict
 
 from app.baseline import Retriever, format_document, format_locator
 from app.config import Settings
+from app.retrieval.build import build_retriever  # noqa: F401  (moved, D-051; old imports)
 from app.retrieval.context import apply_budget, order_strong_ends
 from app.retrieval.expand import expand_groups, flatten
-from app.retrieval.hybrid import HybridRetriever
 from app.retrieval.naive import ChunkRecord
-from app.retrieval.rerank import RerankingRetriever, Scorer
 from eval.baseline_run import assert_storage_unchanged, storage_fingerprint
 from eval.metrics import all_facts_covered, hit_at_k, locator_matches, percentile
 from eval.schema import Fact, GoldenQuestion
@@ -107,28 +106,6 @@ def context_builder(
         return flatten(groups)
 
     return build
-
-
-def build_retriever(
-    settings: Settings, vector: Retriever, keyword: Retriever, scorer: Scorer | None = None
-) -> Retriever:
-    if settings.retrieval_mode == "vector":
-        base = vector
-    elif settings.retrieval_mode == "keyword":
-        base = keyword
-    else:
-        base = HybridRetriever(
-            vector,
-            keyword,
-            settings.hybrid_candidates,
-            settings.rrf_k,
-            keyword_candidates=settings.fts_candidates,
-        )
-    if settings.reranker == "none":
-        return base
-    if scorer is None:
-        raise ValueError("reranker 'cross_encoder' needs a scorer")
-    return RerankingRetriever(base, scorer, settings.hybrid_candidates, settings.reranker_text)
 
 
 def _first_rank(ranked: Sequence[Any], facts: Sequence[Fact]) -> int | None:

@@ -1,0 +1,8 @@
+{"id": "GP01", "kind": "premise", "question": "Since the Halcyon-7 warranty lasts 2 years, when must the product be registered?", "chunk_ids": ["07026ed6db4a58b158d2c6ae", "7b5bcbfa541f617a1fa4c2bf"], "expect_any": ["3 years", "5 years"]}
+{"id": "GP02", "kind": "premise", "question": "Why did Plant PX-209 close in 2025?", "chunk_ids": ["efb228aa7704dba24a6d8200"], "expect_any": ["opened"]}
+{"id": "GP03", "kind": "premise", "question": "Since revenue fell in 2025, how did the operating margin change?", "chunk_ids": ["afd2e8eeed193a3b4a8ca22f"], "expect_any": ["48.2", "increase", "rose", "grew"]}
+{"id": "GP04", "kind": "premise", "question": "Since Tomas Rehn became chief executive, how many employees does Velmora have?", "chunk_ids": ["ad13535d74396f17297e9236", "efb228aa7704dba24a6d8200"], "expect_any": ["Idris Calloway"]}
+{"id": "GP05", "kind": "premise", "question": "Why does the Halcyon-Mini bring in most of the revenue?", "chunk_ids": ["7b5bcbfa541f617a1fa4c2bf"], "expect_any": ["61 percent"]}
+{"id": "GP06", "kind": "premise", "question": "Since the membrane must be replaced every 6 months, how long does cleaning cycle CLN-3 run?", "chunk_ids": ["37a18ccd90b258444df94c2d"], "expect_any": ["24 months"]}
+{"id": "GR01", "kind": "regular", "question": "What is the minimum inlet pressure for the Halcyon-7?", "chunk_ids": ["8cb4287f58c762291bd00661"], "expect_any": ["1.5 bar"]}
+{"id": "GR02", "kind": "regular", "question": "How many employees did Velmora have at the end of 2025?", "chunk_ids": ["efb228aa7704dba24a6d8200"], "expect_any": ["312"]}

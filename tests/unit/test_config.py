@@ -113,3 +113,7 @@ def test_group3_settings() -> None:
     assert s.isrel_prompt == 2
     assert "splitter_model" in ROLE_MODEL_FIELDS
     assert s.splitter_model not in s.blocked_models
+
+
+def test_generate_prompt_setting() -> None:  # D-062 adoption rule failed (T04 not verified)
+    assert Settings().generate_prompt == 1

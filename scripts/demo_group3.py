@@ -31,6 +31,7 @@ from app.config import get_settings  # noqa: E402
 from app.graph.build import build_graph  # noqa: E402
 from app.ingestion.embed import BgeEmbedder  # noqa: E402
 from app.llm import GeminiBackend, LLMClient, UsageStore  # noqa: E402
+from app.retrieval.build import build_retriever  # noqa: E402
 from app.retrieval.keyword import KeywordRetriever  # noqa: E402
 from app.retrieval.naive import load_chunks, open_readonly, open_retriever  # noqa: E402
 from app.retrieval.overview import OverviewPaths, sqlite_summaries  # noqa: E402
@@ -67,7 +68,6 @@ from eval.group3_demo import (  # noqa: E402
     split_scores,
 )
 from eval.isrel_demo import load_cases  # noqa: E402
-from eval.retrieval_eval import build_retriever  # noqa: E402
 from eval.schema import load_golden  # noqa: E402
 
 

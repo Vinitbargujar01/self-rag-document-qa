@@ -265,3 +265,12 @@ def test_a_case_may_list_alternative_target_names() -> None:  # SP07, owner 2026
     assert not case_split_ok(case, ["Day 1", "Day 3"])
     sp07 = next(c for c in load_split_cases() if c.id == "SP07")
     assert sp07.alternatives == [["Day 1", "Day 2"]]
+
+
+def test_group3_deps_pass_the_generate_prompt(answer_llm, settings) -> None:
+    from eval.group3_demo import group3_deps
+
+    llm, _ = answer_llm()
+    deps = group3_deps(settings, llm=llm, retriever=object(), list_documents=lambda o, c: [],
+                       overview=None)  # fmt: skip
+    assert deps.generate_prompt == settings.generate_prompt

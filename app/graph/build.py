@@ -22,6 +22,7 @@ from langgraph.graph.state import CompiledStateGraph
 
 from app.baseline import Retriever
 from app.graph.nodes import (
+    GeneratePrompt,
     GradingMode,
     IsrelPrompt,
     ListDocuments,
@@ -48,6 +49,12 @@ from app.llm import LLMClient
 from app.retrieval.overview import OverviewPaths
 
 
+def pass_calls(grading_mode: str, k: int) -> int:
+    """Room a rewrite pass needs (D-062 review fix): per_chunk IsREL makes one call per chunk,
+    and a rewrite pass always runs one lookup search of k chunks."""
+    return 3 + (1 if grading_mode == "batched" else k)
+
+
 @dataclass(frozen=True)
 class GraphDeps:
     llm: LLMClient
@@ -57,6 +64,7 @@ class GraphDeps:
     grading_mode: GradingMode = "batched"  # settings.grading_mode (D-001)
     grading_workers: int = 2  # settings.max_llm_concurrency (rule 12)
     isrel_prompt: IsrelPrompt = 1  # closed stages ran v1; new runs pass settings.isrel_prompt
+    generate_prompt: GeneratePrompt = 1  # same rule; new runs pass settings.generate_prompt
     max_revisions: int = 2  # settings.max_revisions, global per question (D-002)
     max_rewrites: int = 2  # settings.max_rewrites, one shared cap (SPEC.md:40)
     max_llm_calls: int = 20  # settings.max_llm_calls_per_question (rule 13)
@@ -111,12 +119,19 @@ def build_graph(
     if last_node == "is_relevant":
         g.add_edge("is_relevant", END)
         return g.compile()
-    g.add_node("generate_from_context", partial(generate_from_context, llm=deps.llm))
+    g.add_node(
+        "generate_from_context",
+        partial(generate_from_context, llm=deps.llm, prompt=deps.generate_prompt),
+    )
     if last_node == "generate_from_context":
         g.add_edge("is_relevant", "generate_from_context")
         g.add_edge("generate_from_context", END)
         return g.compile()
-    caps = {"max_rewrites": deps.max_rewrites, "max_llm_calls": deps.max_llm_calls}
+    caps = {
+        "max_rewrites": deps.max_rewrites,
+        "max_llm_calls": deps.max_llm_calls,
+        "room": pass_calls(deps.grading_mode, deps.k),
+    }
     g.add_node("is_sup", partial(is_sup, llm=deps.llm))
     g.add_node("revise_answer", partial(revise_answer, llm=deps.llm))
     g.add_node("is_use", partial(is_use, llm=deps.llm))

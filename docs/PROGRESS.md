@@ -69,7 +69,7 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
   10 + demo capped 100 = at most 137 (analyze cached 12). Plus the report summary retry: 1.
   Committed `c5c4e33` (SP07 also accepts "Day 1"/"Day 2", D-060). **Report summary retried
   2026-11-28 00:4x PT: done, 1 request** (day 1 of 450). Dry run after it: at most 137.
-  **Live cases 00:48-00:52 PT (owner ran it):** 38 requests, 0 failures; IsREL v2 24/25, FP 0,
+  **Live cases 00:48-00:52 PT (owner ran it):** 37 requests, 0 failures; IsREL v2 24/25, FP 0,
   premise 3/3; splitter 20/20; rewrite 7/10 measured -> 8/10 after the RW04 scorer fix (owner
   decision, D-060); gate passes. **Demo 15:13 PT:** 11 of 12 ran (F02 503, skipped, D-043), 40
   requests; verified 8, not found 3 (U04, U06 correct; T07 half fixed: IsREL kept the chunks, the
@@ -78,6 +78,16 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
   (`--no-ff`). **Next: Phase 5 (memory: chat history and follow-up condensing)**, planned when
   the owner asks. Open items: T07 premise correction in generation; revision loop live;
   overview thresholds (Phase 7); `build_retriever` to `app/retrieval/` before Phase 6.
+- **Phase 4 follow-up (2026-11-28, branch `phase-4-followup`, D-062): offline done, not
+  committed.** generate-2 (premise correction), revision-loop and fresh rewrite cases, 20
+  overview probes (19/20 at 0.57 / 0.06), `build_retriever` moved to `app/retrieval/build.py`,
+  request count corrected (78 = 1 + 37 + 40), one fresh code review (3 important fixed).
+  993 tests pass. Committed `baeea34`. **Live check 03:17-03:20 PT (owner ran it in
+  Terminal):** 38 requests, 0 failures (day 116 of 450). Revision loop live 3/3; fresh rewrite
+  9/10; generate-2 premise 5/6, regular 2/2, but T04 not verified -> **not adopted,
+  `generate_prompt` back to 1**. Cause: IsSUP rejects correction statements that name the false
+  value (open item: an IsSUP fix with its own cases). **Next:** commit, then merge
+  `phase-4-followup` into main on the owner's yes; then Phase 5.
 - *Phase 2 notes below.* Phase 2 was merged into `main` (`a4b3761`) before Phase 3 started.
 - **Phase 2 status (2026-11-26 PT, end of day):** all 83 golden questions answered and judged;
   scored offline with `scripts/run_baseline.py --stage score` (self-judged pass 69/83, hit@5

@@ -22,7 +22,7 @@ D009_FIELDS = {
     "doc_ids", "verified_statements", "rerank_scores", "confidence", "citations",
     "chat_history", "comparison_targets",
 }  # fmt: skip
-D056_FIELDS = {"not_covered"}  # 4.3: what the passages do not answer, per pass
+D056_FIELDS = {"not_covered", "pass_verified"}  # per pass: 4.3 not_covered; D-062 pass_verified
 D060_FIELDS = {
     "queries_tried",
     "verified_outcome",
@@ -52,7 +52,7 @@ def test_every_field_is_either_per_pass_or_global() -> None:
 def test_per_pass_fields_are_d010s_plus_not_covered() -> None:  # D-010, D-056
     assert set(PER_PASS_FIELDS) == {
         "docs", "relevant_docs", "statements", "answer", "issup", "unsupported_claims",
-        "isuse", "use_reason", "rerank_scores", "not_covered",
+        "isuse", "use_reason", "rerank_scores", "not_covered", "pass_verified",
     }  # fmt: skip
 
 

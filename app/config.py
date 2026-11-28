@@ -137,6 +137,7 @@ class Settings(BaseModel):
     recursion_limit: int = 50  # safety net only
     web_search_enabled: bool = False
 
+    generate_prompt: Literal[1, 2] = 1  # generate-2 kept but not adopted: D-062 rule failed (T04)
     isrel_prompt: Literal[1, 2] = 2  # IsREL v2 adds the premise rule (D-060); 1 if the gate fails
 
     # --- overview and comparison paths (stage 4.8, D-060) ---
