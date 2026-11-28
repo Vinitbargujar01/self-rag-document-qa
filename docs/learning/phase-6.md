@@ -61,6 +61,22 @@ No token 403; foreign Host 400; health "no key"; 5 benchmark documents ready; a 
 ready and searchable with summary "not requested"; Summarize and ask without a key 428;
 delete then report 404; `scripts/usage.py` unchanged (216).
 
+### Live check 6.1 (owner ran it in Terminal, 2026-11-28 PT, `.env` key, retries 0)
+Cap 41 Gemini requests; **7 sent, 0 failures** (day 216 -> 223 of 450). The script ran twice;
+the second run sent 0 requests (every call came from the LLM cache: cache hits 52 -> 64).
+- Q1 "What does error E-47 mean?": trace analyze_query, retrieve, is_relevant,
+  generate_from_context, is_sup, is_use, then the answer; **verified**, confidence medium,
+  5 LLM calls (5 requests). Answer: E-47 means the inlet pressure is too low; check that the
+  supply valve is fully open; both cited [halcyon7_user_manual.docx, § Troubleshooting].
+- Q2 follow-up "And what should I do about it?": condense first; standalone "And what should
+  I do about error E-47?"; **verified**, confidence medium, 6 LLM calls (1 request: condense;
+  the other 5 were cached from the Phase 5 F01 run). Answer: check that the supply valve is
+  fully open, cited.
+- Summary of a tiny uploaded note: estimate 1, max 1; done (1 request); note deleted.
+- Trace events arrived before the answer both times; `/usage` and `scripts/usage.py` agree
+  (223). The server log shows no key text.
+- Expected answers (golden F01): both match.
+
 ## Group 6.2: Streamlit UI
 (to be filled)
 
