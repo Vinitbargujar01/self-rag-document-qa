@@ -1,0 +1,419 @@
+"""Phase 6 Task 12 (D-066): the Streamlit app, run with AppTest against a fake API client.
+No server, no browser, no network."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from streamlit.testing.v1 import AppTest
+
+from app.ui.client import ApiError
+
+SCRIPT = str(Path(__file__).resolve().parents[2] / "app" / "ui" / "streamlit_app.py")
+KEY = "AIzaFAKE-ui-key-000000000000000000000"
+
+TRACE = [
+    {"node": "analyze_query", "decision": "lookup", "reason": "r", "duration_ms": 900.0,
+     "tokens": 250, "cost": 0.0, "cached": False, "waited_s": 0.0},
+    {"node": "retrieve", "decision": "5 chunks", "reason": "hybrid", "duration_ms": 40.0,
+     "tokens": 0, "cost": 0.0, "cached": False, "waited_s": 0.0},
+    {"node": "is_sup", "decision": "fully_supported", "reason": "r", "duration_ms": 700.0,
+     "tokens": 500, "cost": 0.0, "cached": False, "waited_s": 4.5},
+]  # fmt: skip
+VERIFIED = {
+    "conversation_id": "conv1", "answer": "E-47 means the inlet pressure is too low.",
+    "answer_kind": "verified", "confidence": "medium", "standalone_question": "q",
+    "trace": TRACE, "llm_calls": 5,
+    "citations": [{"document_id": "d1", "file_name": "manual.docx",
+                   "locator": "[manual.docx, § Troubleshooting]",
+                   "quote": "Error E-47 means the inlet pressure is too low."}],
+}  # fmt: skip
+
+
+class FakeClient:
+    def __init__(self, key_source="none", collections=None, events=None, set_key_error=None):
+        self.key = {"source": key_source, "key_id": None if key_source == "none" else "0c42e90a"}
+        self._collections = (
+            collections
+            if collections is not None
+            else [{"id": "c1", "name": "benchmark", "created_at": 1.0, "needs_reindex": 0}]
+        )
+        self.events = (
+            events if events is not None else [("trace", e) for e in TRACE] + [("answer", VERIFIED)]
+        )
+        self.set_key_error = set_key_error
+        self.calls: list[tuple] = []
+        self._messages: list[dict] = []
+
+    def health(self):
+        return {"ok": True, "key": self.key}
+
+    def key_status(self):
+        return self.key
+
+    def set_key(self, key):
+        self.calls.append(("set_key", key))
+        if self.set_key_error:
+            raise self.set_key_error
+        self.key = {"source": "ui", "key_id": "1234abcd"}
+        return self.key
+
+    def remove_key(self):
+        self.calls.append(("remove_key",))
+        self.key = {"source": "none", "key_id": None}
+        return self.key
+
+    def usage(self):
+        return {"key": self.key, "models": [{"model": "m", "requests_today": 7, "budget": 450}]}
+
+    def collections(self):
+        return self._collections
+
+    def create_collection(self, name):
+        self.calls.append(("create_collection", name))
+        self._collections.append({"id": "c2", "name": name, "created_at": 2.0, "needs_reindex": 0})
+        return {"id": "c2", "name": name}
+
+    def documents(self, cid):
+        return [{"id": "d1", "file_name": "manual.docx", "kind": "docx", "status": "ready",
+                 "error": None, "size_bytes": 10, "title": "m", "summary_status": "skipped",
+                 "chunks": 5}]  # fmt: skip
+
+    def report(self, doc_id):
+        return {"file_name": "manual.docx", "status": "ready", "summary_status": "skipped",
+                "summary_error": "not requested", "pages": None, "chunks": 5}  # fmt: skip
+
+    def summary_estimate(self, doc_id):
+        return {"estimate": 2, "max_requests": 8}
+
+    def summarize(self, doc_id):
+        self.calls.append(("summarize", doc_id))
+        return {"summary_status": "done"}
+
+    def delete_document(self, doc_id):
+        self.calls.append(("delete", doc_id))
+        return {"deleted": doc_id}
+
+    def upload(self, cid, filename, data):
+        self.calls.append(("upload", cid, filename, len(data)))
+        return {"document_id": "d9", "status": "queued", "kind": "txt", "notes": []}
+
+    def conversations(self, cid):
+        return [{"id": "conv1", "title": "earlier question", "collection_id": cid}]
+
+    def start_conversation(self, cid, first_question):
+        self.calls.append(("start", cid, first_question))
+        return {"id": "conv1"}
+
+    def messages(self, conv_id):
+        return self._messages
+
+    def ask(self, conv_id, question, doc_ids=None):
+        self.calls.append(("ask", conv_id, question, doc_ids))
+        for kind, payload in self.events:
+            if kind == "raise":
+                raise payload
+            yield kind, payload
+
+
+def run(client: FakeClient) -> AppTest:
+    at = AppTest.from_file(SCRIPT, default_timeout=30)
+    at.session_state["client"] = client
+    return at.run()
+
+
+def texts(at: AppTest) -> str:
+    parts = [e.value for e in at.markdown] + [e.value for e in at.caption]
+    for group in (at.error, at.warning, at.info, at.success):
+        parts += [str(e.value) for e in group]
+    parts += [e.value for e in at.sidebar.markdown] + [e.label for e in at.expander]
+    return "\n".join(str(p) for p in parts)
+
+
+# ------------------------------------------------------------------ start and key panel
+
+
+def test_the_app_renders_and_asks_for_a_key_first() -> None:
+    at = run(FakeClient())
+    assert not at.exception
+    assert any("No API key" in str(w.value) for w in at.sidebar.warning)
+
+
+def test_the_first_run_shows_the_four_steps_when_there_is_no_collection() -> None:
+    at = run(FakeClient(collections=[]))
+    assert not at.exception
+    body = texts(at)
+    for step in ("Add your API key", "Choose or create a collection", "Upload", "Ask"):
+        assert step in body
+
+
+def test_the_key_form_sends_the_key_and_clears_the_field() -> None:
+    client = FakeClient()
+    at = run(client)
+    at.sidebar.text_input(key="api_key_input").input(KEY)
+    at.sidebar.button(key="FormSubmitter:key_form-Check and use").click().run()
+    assert ("set_key", KEY) in client.calls
+    assert at.sidebar.text_input(key="api_key_input").value == ""
+    assert at.session_state["api_key_input"] == ""  # the key is not kept in the UI process
+    assert any("Using your key" in m.value for m in at.sidebar.markdown)
+
+
+def test_a_refused_key_shows_googles_message_and_stays_visible() -> None:
+    error = ApiError(422, "KeyCheckFailed", "HTTP 400 INVALID_ARGUMENT: API key not valid")
+    client = FakeClient(set_key_error=error)
+    at = run(client)
+    at.sidebar.text_input(key="api_key_input").input("AIza-wrong")
+    at.sidebar.button(key="FormSubmitter:key_form-Check and use").click().run()
+    assert any("API key not valid" in str(e.value) for e in at.sidebar.error)
+    at.run()  # another rerun: the error is still shown until the key is fixed
+    assert any("API key not valid" in str(e.value) for e in at.sidebar.error)
+
+
+def test_the_environment_key_is_named_and_usage_is_shown() -> None:
+    at = run(FakeClient(key_source="env"))
+    body = "\n".join(m.value for m in at.sidebar.markdown) + "\n".join(
+        c.value for c in at.sidebar.caption
+    )
+    assert "key from .env" in body and "7 of 450" in body
+
+
+# ------------------------------------------------------------------ chat
+
+
+def test_a_question_streams_its_steps_then_shows_the_verified_answer() -> None:
+    client = FakeClient(key_source="ui")
+    at = run(client)
+    at.chat_input[0].set_value("What does E-47 mean?").run()
+    assert not at.exception
+    assert ("ask", "conv1", "What does E-47 mean?", None) in client.calls
+    body = texts(at)
+    assert "inlet pressure is too low" in body
+    assert "medium" in body.lower() and "manual.docx, § Troubleshooting" in body
+    assert "rate limit" in body.lower()  # is_sup waited 4.5 s (SPEC.md:138)
+    assert at.status and at.status[0].state == "complete"
+
+
+def test_no_answer_is_shown_when_the_stream_ends_in_an_error() -> None:
+    events = [("trace", TRACE[0]), ("error", {"status": 503, "error": "RateLimitedError",
+              "message": "HTTP 503 UNAVAILABLE: high demand"})]  # fmt: skip
+    at = run(FakeClient(key_source="ui", events=events))
+    at.chat_input[0].set_value("q").run()
+    body = texts(at)
+    assert "inlet pressure" not in body
+    assert any("busy" in str(e.value).lower() for e in at.error)
+    assert at.status[0].state == "error"
+
+
+def test_a_refused_request_explains_what_to_do() -> None:
+    events = [("raise", ApiError(502, "ProviderRequestError", "HTTP 403 PERMISSION_DENIED",
+                                 provider_status=403))]  # fmt: skip
+    at = run(FakeClient(key_source="ui", events=events))
+    at.chat_input[0].set_value("q").run()
+    assert any("Change the key" in str(e.value) for e in at.error)
+
+
+def test_a_not_found_answer_is_shown_as_not_found() -> None:
+    reply = {**VERIFIED, "answer": "The documents do not answer this question.",
+             "answer_kind": "not_found", "confidence": "low", "citations": []}  # fmt: skip
+    at = run(FakeClient(key_source="ui", events=[("answer", reply)]))
+    at.chat_input[0].set_value("q").run()
+    body = texts(at)
+    assert "do not answer" in body and "not found" in body.lower()
+
+
+def test_document_and_model_text_is_shown_as_plain_text() -> None:
+    reply = {**VERIFIED, "answer": "See ![x](http://evil.example/p.png) **now**",
+             "citations": [{"document_id": "d1", "file_name": "m.md", "locator": "[m.md]",
+                            "quote": "![y](http://evil.example/q.png)"}]}  # fmt: skip
+    at = run(FakeClient(key_source="ui", events=[("answer", reply)]))
+    at.chat_input[0].set_value("q").run()
+    rendered = [e.value for e in at.markdown]
+    assert not any("![x](" in v or "![y](" in v or "**now**" in v for v in rendered)
+    assert any("evil.example/p.png" in v for v in rendered)  # still shown, as text
+
+
+def test_a_deleted_document_citation_is_marked() -> None:
+    client = FakeClient(key_source="ui")
+    client._messages = [
+        {"role": "user", "content": "q", "answer_kind": None, "confidence": None,
+         "citations": [], "trace": [], "standalone_question": "q"},
+        {"role": "assistant", "content": "old answer", "answer_kind": "verified",
+         "confidence": "high", "citations": [{"document_id": "dx", "file_name": "gone.pdf",
+         "locator": "[gone.pdf, p.2]", "quote": "", "deleted": True}], "trace": [],
+         "standalone_question": None},
+    ]  # fmt: skip
+    at = run(client)
+    assert "document deleted" in texts(at)
+
+
+# ------------------------------------------------------------------ documents
+
+
+def test_summarize_shows_its_maximum_and_is_off_without_a_key() -> None:
+    at = run(FakeClient(key_source="none"))
+    button = at.button(key="summarize_d1")
+    assert "at most 8 requests" in button.label and button.disabled
+
+
+def test_summarize_calls_the_api_with_a_key() -> None:
+    client = FakeClient(key_source="ui")
+    at = run(client)
+    at.button(key="summarize_d1").click().run()
+    assert ("summarize", "d1") in client.calls
+
+
+def test_delete_needs_a_confirmation() -> None:
+    client = FakeClient(key_source="ui")
+    at = run(client)
+    at.button(key="delete_d1").click().run()
+    assert ("delete", "d1") not in client.calls
+    at.checkbox(key="confirm_d1").check().run()
+    at.button(key="delete_d1").click().run()
+    assert ("delete", "d1") in client.calls
+
+
+def test_a_server_that_is_down_is_explained() -> None:
+    class Down(FakeClient):
+        def health(self):
+            raise ApiError(0, "Unreachable", "the app server is not running (refused)")
+
+    at = run(Down())
+    assert any("not running" in str(e.value) for e in at.error)
+    assert "run_app.sh" in texts(at)
+
+
+@pytest.mark.parametrize("status", ["skipped"])
+def test_a_summary_not_requested_is_called_not_made_yet(status) -> None:
+    at = run(FakeClient(key_source="ui"))
+    assert "not made yet" in texts(at).lower()
+
+
+def test_a_one_part_document_says_part() -> None:
+    class One(FakeClient):
+        def documents(self, cid):
+            return [{**super().documents(cid)[0], "chunks": 1}]
+
+    at = run(One(key_source="ui"))
+    assert any("1 part," in e.label for e in at.expander)
+
+
+# ------------------------------------------------------------------ group 6.2 review fixes
+
+
+class Recording(FakeClient):
+    """Conversations are created for real: start returns conv1, conv2, ..."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self._convs: list[dict] = []
+
+    def conversations(self, cid):
+        return list(reversed(self._convs))
+
+    def start_conversation(self, cid, first_question):
+        new = f"conv{len(self._convs) + 1}"
+        self._convs.append({"id": new, "title": first_question, "collection_id": cid})
+        self.calls.append(("start", cid, first_question))
+        return {"id": new}
+
+
+def test_a_follow_up_stays_in_the_conversation_the_first_question_started() -> None:
+    client = Recording(key_source="ui")
+    at = run(client)
+    at.chat_input[0].set_value("first").run()
+    at.chat_input[0].set_value("follow up").run()
+    asks = [c for c in client.calls if c[0] == "ask"]
+    assert [a[1] for a in asks] == ["conv1", "conv1"]
+    assert [c for c in client.calls if c[0] == "start"] == [("start", "c1", "first")]
+
+
+def test_an_api_error_during_the_page_is_a_message_not_a_traceback() -> None:
+    class Gone(FakeClient):
+        def report(self, doc_id):
+            raise ApiError(404, "NotFoundError", "document not found")
+
+    at = run(Gone(key_source="ui"))
+    assert not at.exception
+    assert any("no longer exists" in str(e.value) for e in at.error)
+
+
+def test_dollar_amounts_are_shown_as_text_not_math() -> None:
+    reply = {**VERIFIED, "answer": "The fee is $5 and the late fee is $10."}
+    at = run(FakeClient(key_source="ui", events=[("answer", reply)]))
+    at.chat_input[0].set_value("q").run()
+    assert any(r"\$5" in m.value and r"\$10" in m.value for m in at.markdown)
+
+
+def test_file_names_and_error_text_are_escaped() -> None:
+    class Odd(FakeClient):
+        def upload(self, cid, filename, data):
+            raise ApiError(422, "UploadRejectedError", "PDF could not be opened: ![p](http:h)")
+
+    from app.ui.streamlit_app import hint, plain
+
+    run(Odd(key_source="ui"))
+    assert "![p](" not in hint(ApiError(422, "UploadRejectedError", "x ![p](http:h)"))
+    assert plain("![x](http:host).pdf").startswith("\\!\\[x\\]")
+
+
+def test_the_key_form_triggers_one_more_run() -> None:
+    """The callback blanks the field and asks for one more run, so Streamlit's copy of the
+    submitted value is replaced. (AppTest's simulated browser re-sends what the test typed on
+    every run, so the browser-side copy itself cannot be checked here.)"""
+    client = FakeClient()
+    at = run(client)
+    at.sidebar.text_input(key="api_key_input").input(KEY)
+    at.sidebar.button(key="FormSubmitter:key_form-Check and use").click().run()
+    assert "rerun_after_key" not in at.session_state  # the extra run happened
+    assert at.session_state["api_key_input"] == ""
+
+
+def test_a_stream_without_an_answer_or_error_stops_the_spinner() -> None:
+    at = run(FakeClient(key_source="ui", events=[("trace", TRACE[0])]))
+    at.chat_input[0].set_value("q").run()
+    assert at.status[0].state == "error"
+    assert any("did not arrive" in str(e.value) for e in at.error)
+
+
+def test_a_timeout_is_not_called_a_stopped_server() -> None:
+    from app.ui.streamlit_app import hint
+
+    message = hint(ApiError(0, "Timeout", "the server took too long"))
+    assert "not running" not in message and "still working" in message
+
+
+def test_a_deleted_document_disappears_at_once() -> None:
+    class Deleting(FakeClient):
+        def __init__(self, **kw):
+            super().__init__(**kw)
+            self.gone = False
+
+        def documents(self, cid):
+            return [] if self.gone else super().documents(cid)
+
+        def delete_document(self, doc_id):
+            self.gone = True
+            return super().delete_document(doc_id)
+
+    client = Deleting(key_source="ui")
+    at = run(client)
+    at.checkbox(key="confirm_d1").check().run()
+    at.button(key="delete_d1").click().run()
+    assert not any(b.key == "delete_d1" for b in at.button)
+    assert any("Deleted manual.docx" in str(s.value) for s in at.success)
+
+
+def test_a_new_collection_is_selected_after_create() -> None:
+    client = FakeClient(key_source="ui")
+    at = run(client)
+    at.sidebar.text_input(key="new_collection_name").input("Reports")
+    at.sidebar.button(key="FormSubmitter:new_collection-Create").click().run()
+    assert ("create_collection", "Reports") in client.calls
+    assert at.sidebar.selectbox(key="collection_idx").value == 1  # the new one
+
+
+def test_an_empty_collection_name_is_explained() -> None:
+    at = run(FakeClient(key_source="ui"))
+    at.sidebar.button(key="FormSubmitter:new_collection-Create").click().run()
+    assert any("name" in str(w.value).lower() for w in at.sidebar.warning)

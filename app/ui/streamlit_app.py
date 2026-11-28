@@ -1,0 +1,410 @@
+"""The Streamlit UI (Phase 6, D-066). It talks only to the app's API (app/ui/client.py); it
+never opens the stores and never keeps the API key: the key goes to the server in one request
+and the form field is cleared.
+
+Started by scripts/run_app.sh. Colors and UX rules from the ui-ux-pro-max design pass (D-067):
+step-by-step progress, errors that stay on screen and say what to do, empty states with a next
+step. Document and model text is always shown as plain text, never as markdown or HTML
+(rule 19): an instruction or an image link inside a document cannot act.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import streamlit as st  # noqa: E402
+
+from app.ui.client import ApiClient, ApiError, read_token  # noqa: E402
+
+STEP_LABELS = {
+    "condense": "Understanding the follow-up",
+    "analyze_query": "Reading the question",
+    "chat_answer": "Answering from the document list",
+    "split_comparison": "Splitting the comparison",
+    "retrieve": "Searching the documents",
+    "is_relevant": "Checking which passages are relevant",
+    "generate_from_context": "Writing an answer from the passages",
+    "is_sup": "Checking every claim against its source",
+    "revise_answer": "Fixing unsupported claims",
+    "is_use": "Checking that the answer is useful",
+    "rewrite_question": "Rewording the search",
+    "fallback": "Keeping only what the documents support",
+}
+KIND_LABELS = {
+    "verified": "Verified answer",
+    "partial": "Partly verified answer",
+    "not_found": "Not found in the documents",
+}
+_MD_SPECIAL = re.compile(r"([\\`*_{}\[\]()#+\-!|<>~=$])")  # $ would start math
+_LIST_START = re.compile(r"^(\s*\d+)\.", re.MULTILINE)  # "1." would start a numbered list
+
+
+def plain(text: str | None) -> str:
+    """Text shown literally by st.markdown: every markdown character is escaped (rule 19)."""
+    return _LIST_START.sub(r"\1\\.", _MD_SPECIAL.sub(r"\\\1", text or ""))
+
+
+# ---------------------------------------------------------------------- the client
+
+
+def get_client():
+    if "client" not in st.session_state:
+        folder = Path(os.environ.get("SELFRAG_STORAGE_DIR", "appdata"))
+        folder = folder if folder.is_absolute() else ROOT / folder
+        url = os.environ.get("SELFRAG_API_URL", "http://127.0.0.1:8765")
+        try:
+            st.session_state["client"] = ApiClient(url, read_token(folder))
+        except FileNotFoundError:
+            return None
+    return st.session_state["client"]
+
+
+def hint(err: ApiError) -> str:
+    """A plain message for an API error: what happened and what to do next. The server's
+    text is escaped (it can quote a file name or a parser message, rule 19)."""
+    err = ApiError(err.status, err.error, plain(err.message), err.provider_status)
+    if err.error == "Timeout":
+        return ("The app is still working on it. Wait a minute and refresh the page instead of "
+                "clicking again (a second click can send more requests).")  # fmt: skip
+    if err.status == 0:
+        return "The app server is not running. Start the app with scripts/run_app.sh."
+    if err.status == 428:
+        return "Add an API key in the sidebar to ask questions or make summaries."
+    if err.status == 409:
+        return f"{err.message}. Wait for the running question to finish, then try again."
+    if err.status == 429:
+        return ("This key has reached its daily limit (it resets at midnight Pacific time). "
+                "Change the key in the sidebar or try again tomorrow.")  # fmt: skip
+    if err.status == 503:
+        return f"Google is busy right now ({err.message}). Try again in a few minutes."
+    if err.status == 502 and err.provider_status in (400, 401, 403):
+        return (
+            f"Google refused the request with this key ({err.message}). "
+            "Change the key in the sidebar."
+        )
+    if err.status == 502:
+        return f"Google refused the request: {err.message}"
+    if err.status == 404:
+        return "That item no longer exists. Refresh the page."
+    return err.message
+
+
+# ---------------------------------------------------------------------- sidebar
+
+
+def key_panel(client, key: dict) -> None:
+    st.sidebar.header("API key")
+    source, kid = key.get("source"), key.get("key_id")
+    if source == "ui":
+        st.sidebar.markdown(f"Using your key (id `{kid}`).")
+    elif source == "env":
+        st.sidebar.markdown(f"Using the key from .env (id `{kid}`).")
+    else:
+        st.sidebar.warning("No API key yet. Add one to ask questions.")
+    with st.sidebar.form("key_form", clear_on_submit=True):
+        st.text_input(
+            "Gemini API key", type="password", key="api_key_input",
+            help="Checked with Google before use; kept only in the app server's memory.",
+        )  # fmt: skip
+        st.form_submit_button("Check and use", on_click=send_key, args=(client,))
+    if st.session_state.pop("key_ok", None):
+        st.sidebar.success(f"The key works and is now in use (id {key.get('key_id')}).")
+    if st.session_state.get("key_error"):
+        st.sidebar.error(st.session_state["key_error"])
+    if key.get("source") == "ui" and st.sidebar.button("Remove my key", key="remove_key"):
+        try:
+            client.remove_key()
+            st.rerun()
+        except ApiError as err:
+            st.sidebar.error(hint(err))
+    try:
+        usage = client.usage()
+        if usage["key"].get("source") != "none":
+            for row in usage["models"]:
+                st.sidebar.caption(
+                    f"Requests today on this key: {row['requests_today']} of {row['budget']}"
+                )
+    except ApiError as err:
+        st.sidebar.caption(hint(err))
+
+
+def send_key(client) -> None:
+    """Form callback: send the key to the server, then blank the field, so the key never
+    stays in this process's session state (not even when the check fails)."""
+    entered = st.session_state.get("api_key_input") or ""
+    st.session_state["api_key_input"] = ""
+    st.session_state["rerun_after_key"] = True  # drop Streamlit's copy of the field too
+    if not entered.strip():
+        st.session_state["key_error"] = "Paste a key first."
+        return
+    try:
+        client.set_key(entered)
+        st.session_state.pop("key_error", None)
+        st.session_state["key_ok"] = True
+    except ApiError as err:
+        st.session_state["key_error"] = (
+            f"Google refused this key: {err.message}" if err.status == 422 else hint(err)
+        )
+
+
+def collection_picker(client) -> dict | None:
+    st.sidebar.header("Collection")
+    collections = client.collections()
+    chosen = None
+    pending = st.session_state.pop("pending_collection", None)
+    if collections:
+        names = [c["name"] for c in collections]
+        ids = [c["id"] for c in collections]
+        if pending in ids:  # select a collection just created (before the widget exists)
+            st.session_state["collection_idx"] = ids.index(pending)
+        elif st.session_state.get("collection_idx", 0) >= len(ids):
+            st.session_state["collection_idx"] = 0
+        index = st.sidebar.selectbox(
+            "Collection", range(len(names)), format_func=lambda i: names[i], key="collection_idx"
+        )
+        chosen = collections[index]
+    with st.sidebar.form("new_collection", clear_on_submit=True):
+        name = st.text_input("New collection name", key="new_collection_name")
+        created = st.form_submit_button("Create")
+    if created:
+        if not name.strip():
+            st.sidebar.warning("Type a name for the new collection first.")
+        else:
+            try:
+                st.session_state["pending_collection"] = client.create_collection(name.strip())[
+                    "id"
+                ]
+                st.rerun()
+            except ApiError as err:
+                st.sidebar.error(hint(err))
+    return chosen
+
+
+# ---------------------------------------------------------------------- documents
+
+
+def summary_label(doc: dict) -> str:
+    status = doc.get("summary_status")
+    if status == "done":
+        return "summary ready"
+    if status == "skipped":
+        return "summary not made yet"
+    if status == "pending":
+        return "summary waiting"
+    return f"summary {status}"
+
+
+def documents_tab(client, collection: dict, has_key: bool) -> None:
+    cid = collection["id"]
+    if note := st.session_state.pop("doc_note", None):
+        st.success(note)
+    files = st.file_uploader(
+        "Add PDF, Word, text or Markdown files", type=["pdf", "docx", "txt", "md"],
+        accept_multiple_files=True, key="uploads",
+    )  # fmt: skip
+    if files and st.button("Upload", key="upload_button", type="primary"):
+        for f in files:
+            try:
+                result = client.upload(cid, f.name, f.getvalue())
+                note = (
+                    "already in this collection"
+                    if result["status"] == "duplicate"
+                    else "processing"
+                )
+                st.success(f"{plain(f.name)}: {note}")
+            except ApiError as err:
+                st.error(f"{plain(f.name)}: {hint(err)}")
+    st.button("Refresh status", key="refresh_docs")
+    docs = client.documents(cid)
+    if not docs:
+        st.info("No documents yet. Add files above; they are searchable as soon as they are ready.")
+        return
+    for doc in docs:
+        parts = f"{doc['chunks']} part" + ("" if doc["chunks"] == 1 else "s")
+        title = f"{doc['file_name']} — {doc['status']}, {parts}, {summary_label(doc)}"
+        with st.expander(plain(title)):
+            if doc.get("error"):
+                st.error(plain(doc["error"]))
+            report = client.report(doc["id"])
+            details = {k: report.get(k) for k in ("status", "pages", "chunks", "summary_status",
+                                                  "summary_error", "validation_notes")}  # fmt: skip
+            st.json(details, expanded=False)
+            if doc["status"] == "ready" and doc.get("summary_status") != "done":
+                most = client.summary_estimate(doc["id"])["max_requests"]
+                if st.button(
+                    f"Summarize (at most {most} requests)", key=f"summarize_{doc['id']}",
+                    disabled=not has_key,
+                    help=None if has_key else "Add an API key first.",
+                ):  # fmt: skip
+                    try:
+                        with st.spinner("Summarizing..."):
+                            done = client.summarize(doc["id"])["summary_status"]
+                        st.session_state["doc_note"] = f"{plain(doc['file_name'])}: summary {done}."
+                        st.rerun()
+                    except ApiError as err:
+                        st.error(hint(err))
+            confirm = st.checkbox("Yes, delete this document", key=f"confirm_{doc['id']}")
+            if st.button("Delete", key=f"delete_{doc['id']}"):
+                if not confirm:
+                    st.warning("Tick the box above to confirm the delete.")
+                else:
+                    try:
+                        client.delete_document(doc["id"])
+                        st.session_state["doc_note"] = f"Deleted {plain(doc['file_name'])}."
+                        st.rerun()
+                    except ApiError as err:
+                        st.error(hint(err))
+
+
+# ---------------------------------------------------------------------- chat
+
+
+def show_answer(reply: dict) -> None:
+    kind = reply.get("answer_kind")
+    label = KIND_LABELS.get(kind, "Answer from the document list")
+    confidence = reply.get("confidence")
+    st.markdown(f"**{label}**" + (f" · confidence: {confidence}" if confidence else ""))
+    st.markdown(plain(reply.get("answer") or reply.get("content")))
+    citations = reply.get("citations") or []
+    if citations:
+        st.caption("Sources")
+        for c in citations:
+            if c.get("deleted"):
+                st.markdown(plain(f"{c['locator']} — document deleted"))
+            else:
+                st.markdown(plain(f'{c["locator"]} — "{c["quote"]}"'))
+    trace = reply.get("trace") or []
+    slowed = [e for e in trace if (e.get("waited_s") or 0) > 0]
+    for e in slowed:
+        st.info(f"A rate limit slowed '{STEP_LABELS.get(e['node'], e['node'])}' by "
+                f"{e['waited_s']:.1f} s.")  # fmt: skip
+    if trace:
+        with st.expander("Reflection trace"):
+            st.dataframe(
+                [{"step": e["node"], "decision": e.get("decision"), "reason": e.get("reason"),
+                  "ms": round(e.get("duration_ms") or 0), "tokens": e.get("tokens"),
+                  "cached": e.get("cached"), "waited s": e.get("waited_s")} for e in trace],
+                hide_index=True,
+            )  # fmt: skip
+
+
+def chat_tab(client, collection: dict, has_key: bool) -> None:
+    cid = collection["id"]
+    convs = client.conversations(cid)
+    options = [None] + [c["id"] for c in convs]
+    titles = {c["id"]: c["title"] for c in convs}
+    pending = st.session_state.pop("pending_conversation", None)
+    if pending is not None and pending in options:  # the conversation a question just started
+        st.session_state["conversation"] = pending
+    elif "conversation" not in st.session_state or st.session_state["conversation"] not in options:
+        st.session_state["conversation"] = options[1] if convs else None
+    conv_id = st.selectbox(
+        "Conversation", options, key="conversation",
+        format_func=lambda c: "New conversation" if c is None else titles.get(c, c),
+    )  # fmt: skip
+    docs = [d for d in client.documents(cid) if d["status"] == "ready"]
+    names = {d["id"]: d["file_name"] for d in docs}
+    picked = st.multiselect(
+        "Only these documents (leave empty for all)", list(names),
+        format_func=lambda d: names[d], key="doc_filter",
+    )  # fmt: skip
+    if conv_id:
+        for turn in client.messages(conv_id):
+            with st.chat_message(turn["role"]):
+                if turn["role"] == "user":
+                    st.markdown(plain(turn["content"]))
+                else:
+                    show_answer(turn)
+    if not docs:
+        st.info("Upload a document first; then ask about it here.")
+    question = st.chat_input(
+        "Ask about your documents" if has_key else "Add an API key in the sidebar to ask",
+        disabled=not has_key, key="question",
+    )  # fmt: skip
+    if not question:
+        return
+    with st.chat_message("user"):
+        st.markdown(plain(question))
+    try:
+        if conv_id is None:
+            conv_id = client.start_conversation(cid, question)["id"]
+            st.session_state["pending_conversation"] = conv_id  # follow-ups stay in it
+        with st.chat_message("assistant"):
+            status = st.status("Checking your documents...", expanded=True)
+            reply, step, stopped = None, 0, False
+            for kind, payload in client.ask(conv_id, question, picked or None):
+                if kind == "trace":
+                    step += 1
+                    label = STEP_LABELS.get(payload["node"], payload["node"])
+                    status.write(f"Step {step}: {label}")
+                    status.update(label=f"Step {step}: {label}...")
+                elif kind == "answer":
+                    reply = payload
+                elif kind == "error":
+                    stopped = True
+                    status.update(label="Stopped", state="error")
+                    st.error(hint(ApiError(payload.get("status", 500), payload.get("error", ""),
+                                           payload.get("message", ""),
+                                           payload.get("provider_status"))))  # fmt: skip
+            if reply is not None:
+                status.update(label=f"Done in {step} steps", state="complete", expanded=False)
+                show_answer(reply)
+            elif not stopped:
+                status.update(label="Stopped", state="error")
+                st.error("The answer did not arrive. Try the question again.")
+    except ApiError as err:
+        st.error(hint(err))
+
+
+# ---------------------------------------------------------------------- page
+
+
+def main() -> None:
+    st.set_page_config(page_title="Self-RAG documents", layout="wide")
+    st.title("Ask your documents")
+    client = get_client()
+    if client is None:
+        st.error("The app server has not started yet (no token in the app folder).")
+        st.markdown("Start the app with `scripts/run_app.sh`.")
+        return
+    if st.session_state.pop("rerun_after_key", False):
+        st.rerun()  # one more run, so no copy of the key field survives in this process
+    try:
+        client.health()
+    except ApiError as err:
+        st.error(hint(err))
+        st.markdown("Start the app with `scripts/run_app.sh`, then reload this page.")
+        return
+    try:
+        page(client)
+    except ApiError as err:  # e.g. a document deleted in another tab, or the server stopped
+        st.error(hint(err))
+
+
+def page(client) -> None:
+    key_panel(client, client.key_status())
+    key = client.key_status()
+    has_key = key.get("source") != "none"
+    collection = collection_picker(client)
+    if collection is None:
+        st.markdown("**Getting started**")
+        st.markdown("1. Add your API key (sidebar)\n2. Choose or create a collection (sidebar)\n"
+                    "3. Upload documents\n4. Ask questions")  # fmt: skip
+        st.info("Create a collection in the sidebar to begin.")
+        return
+    documents, chat = st.tabs(["Documents", "Chat"])
+    with documents:
+        documents_tab(client, collection, has_key)
+    with chat:
+        chat_tab(client, collection, has_key)
+
+
+if __name__ == "__main__":  # Streamlit runs the script as __main__; tests import the helpers
+    main()

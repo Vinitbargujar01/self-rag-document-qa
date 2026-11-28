@@ -77,8 +77,40 @@ the second run sent 0 requests (every call came from the LLM cache: cache hits 5
   (223). The server log shows no key text.
 - Expected answers (golden F01): both match.
 
-## Group 6.2: Streamlit UI
-(to be filled)
+## Group 6.2: Streamlit UI (offline build done 2026-11-29, 0 Gemini requests)
+
+### (a) What was built
+- `.streamlit/config.toml`: listens on 127.0.0.1 only, no usage statistics, theme colors from
+  the ui-ux-pro-max design pass (contrast checked >= 4.5:1), built-in font.
+- `app/ui/client.py`: the UI's HTTP client (token header, SSE reader, clear errors for a
+  stopped server and for a timeout).
+- `app/ui/streamlit_app.py`: key panel (check and use, change, remove, requests today against
+  the cap), collections, documents (upload, status, report, Summarize with its maximum,
+  delete with confirmation), chat (conversations, document filter, live steps, answer with
+  confidence, citations, reflection trace, rate-limit notice). All document and model text is
+  shown as plain text (rule 19).
+- `scripts/run_app.sh`: one command starts both parts (checks the ports first), Ctrl-C stops
+  both; `--env-key` makes the `.env` key the fallback.
+
+### (b) Why this design
+The UI never opens the stores and never keeps the key: it sends the key once and blanks the
+field. Design guidance (ui-ux-pro-max): progress step by step, errors that stay and say what to
+do next, empty states with an action. Its web font was not used (no web loads).
+
+### (c) How to run
+    scripts/run_app.sh              # add your key in the sidebar
+    scripts/run_app.sh --env-key    # or use the .env key as the fallback
+
+### (d) Tests and lint (2026-11-29)
+- `HF_HUB_OFFLINE=1 uv run pytest -q` -> 1210 passed, 2 deselected
+- ruff check and format clean (184 files); `check_spec.py` OK
+- Code review (fresh reviewer): "with fixes"; 1 critical (follow-ups started a new
+  conversation) + 4 important + 5 re-graded minors fixed test first; 6 minors deferred.
+
+### (e) Design rules covered
+3 (the answer is shown only when the verified answer arrives; an error shows no partial
+answer), 11/17 (citations as the service built them, "document deleted" marked), 19 (plain
+text everywhere, including file names and server messages), the key never kept in the UI.
 
 ## Checkpoint questions
 (three questions, answers withheld, at the end of the phase)
