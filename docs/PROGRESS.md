@@ -82,9 +82,12 @@ Evidence for each claim is in parentheses. Audit run on 2026-11-25 (PT).
   committed.** generate-2 (premise correction), revision-loop and fresh rewrite cases, 20
   overview probes (19/20 at 0.57 / 0.06), `build_retriever` moved to `app/retrieval/build.py`,
   request count corrected (78 = 1 + 37 + 40), one fresh code review (3 important fixed).
-  993 tests pass. **Next:** commit after the staged list; then the live check
-  (`scripts/demo_followup.py --max-flash 60`) on the owner's yes; `generate_prompt` goes back
-  to 1 if the D-062 adoption rule fails.
+  993 tests pass. Committed `baeea34`. **Live check 03:17-03:20 PT (owner ran it in
+  Terminal):** 38 requests, 0 failures (day 116 of 450). Revision loop live 3/3; fresh rewrite
+  9/10; generate-2 premise 5/6, regular 2/2, but T04 not verified -> **not adopted,
+  `generate_prompt` back to 1**. Cause: IsSUP rejects correction statements that name the false
+  value (open item: an IsSUP fix with its own cases). **Next:** commit, then merge
+  `phase-4-followup` into main on the owner's yes; then Phase 5.
 - *Phase 2 notes below.* Phase 2 was merged into `main` (`a4b3761`) before Phase 3 started.
 - **Phase 2 status (2026-11-26 PT, end of day):** all 83 golden questions answered and judged;
   scored offline with `scripts/run_baseline.py --stage score` (self-judged pass 69/83, hit@5

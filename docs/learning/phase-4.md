@@ -310,3 +310,19 @@ history (Phase 5).
 Phase 4 (groups 4.1 to 4.8) approved by the owner in chat on 2026-11-28 ("do what is best",
 after the report and the T07 question), D-061. T07's safe "not found" is accepted as an open
 item; F02 was skipped by a 503 and not retried. Merged into `main` with `--no-ff`.
+
+# Phase 4 follow-up (D-062, 2026-11-28)
+| check | result |
+|---|---|
+| generate-2 premise cases | 5/6 (GP06 missed) |
+| generate-2 regular cases | 2/2 |
+| revision loop, live | 3/3: each revised once, wrong value fixed, supported fact kept |
+| fresh rewrite cases | 9/10 (RF08: "PX-114" written "PX114", repaired in code) |
+| T04 through the graph (generate-2) | not verified: IsSUP rejected the correction 3 times |
+| T07 through the graph (generate-2) | partial, medium: headcount 268 -> 312 cited; the CEO correction rejected |
+
+38 requests, 0 failures. **generate-2 not adopted** (D-062 rule: T04 must stay verified);
+`generate_prompt` is back to 1. The finding: the generator can now write the correction, but
+the strict IsSUP check rejects a statement that names the false value, because that value is
+not in the passage. The fix belongs in IsSUP and needs its own labelled cases and live check.
+The revision loop is now proven live (open item closed).

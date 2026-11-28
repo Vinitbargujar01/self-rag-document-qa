@@ -115,5 +115,5 @@ def test_group3_settings() -> None:
     assert s.splitter_model not in s.blocked_models
 
 
-def test_generate_prompt_setting() -> None:  # Phase 4 follow-up (D-062)
-    assert Settings().generate_prompt == 2
+def test_generate_prompt_setting() -> None:  # D-062 adoption rule failed (T04 not verified)
+    assert Settings().generate_prompt == 1
