@@ -9,6 +9,7 @@ record is not visible yet (its document is being indexed at that moment) is skip
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Sequence
 from contextlib import closing
@@ -17,6 +18,7 @@ from pathlib import Path
 from app.ingestion.embed import Embedder
 from app.retrieval.keyword import keyword_search
 from app.retrieval.naive import ChunkRecord, ScopeError, load_chunks
+from app.retrieval.overview import SummaryDoc, summary_record
 from app.storage.vectors import VectorStore
 
 
@@ -69,24 +71,50 @@ def _records(hits, chunks, owner_id, collection_id) -> list[tuple[ChunkRecord, f
     return out
 
 
+def _summary_lookup(con, owner_id: str, summary_id: str) -> ChunkRecord | None:
+    """`sum:<document id>:<index>` (an overview answer's source) -> its summary sentence as
+    a record, this owner's only (review finding 1)."""
+    parts = summary_id.split(":")
+    if len(parts) != 3 or not parts[2].isdigit():
+        return None
+    doc_id, idx = parts[1], int(parts[2])
+    row = con.execute(
+        "SELECT d.collection_id, d.file_name, s.text, s.locators FROM summary_sentences s"
+        " JOIN documents d ON d.id = s.document_id"
+        " WHERE s.document_id = ? AND s.idx = ? AND s.owner_id = ? AND d.owner_id = ?",
+        (doc_id, idx, owner_id, owner_id),
+    ).fetchone()
+    if row is None:
+        return None
+    doc = SummaryDoc(doc_id, owner_id, row["collection_id"], row["file_name"],
+                     [(idx, row["text"], json.loads(row["locators"]))])  # fmt: skip
+    return summary_record(doc, idx)
+
+
 def chunk_lookup(db_path: Path):
-    """The chat service's ChunkLookup over live storage: only this owner's chunks."""
+    """The chat service's ChunkLookup over live storage: only this owner's chunks and
+    summary sentences."""
 
     def lookup(owner_id: str, chunk_ids: Sequence[str]) -> dict[str, ChunkRecord]:
-        wanted = set(chunk_ids)
-        if not wanted:
+        wanted = {i for i in chunk_ids if not i.startswith("sum:")}
+        summaries = [i for i in dict.fromkeys(chunk_ids) if i.startswith("sum:")]
+        if not wanted and not summaries:
             return {}
+        out: dict[str, ChunkRecord] = {}
         with closing(read_connection(db_path)) as con:
-            rows = con.execute(
-                "SELECT DISTINCT collection_id FROM chunks WHERE owner_id = ? AND id IN"
-                f" ({','.join('?' * len(wanted))})",
-                (owner_id, *wanted),
-            ).fetchall()
-            out: dict[str, ChunkRecord] = {}
-            for row in rows:
-                for record in load_chunks(con, owner_id, row["collection_id"]):
-                    if record.chunk_id in wanted:
-                        out[record.chunk_id] = record
+            if wanted:
+                rows = con.execute(
+                    "SELECT DISTINCT collection_id FROM chunks WHERE owner_id = ? AND id IN"
+                    f" ({','.join('?' * len(wanted))})",
+                    (owner_id, *wanted),
+                ).fetchall()
+                for row in rows:
+                    for record in load_chunks(con, owner_id, row["collection_id"]):
+                        if record.chunk_id in wanted:
+                            out[record.chunk_id] = record
+            for sid in summaries:
+                if (record := _summary_lookup(con, owner_id, sid)) is not None:
+                    out[sid] = record
         return out
 
     return lookup

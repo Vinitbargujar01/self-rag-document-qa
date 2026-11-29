@@ -48,6 +48,7 @@ from app.graph.routing import (
 )
 from app.graph.state import GraphState
 from app.llm import LLMClient
+from app.retrieval.context import ContextBuilder
 from app.retrieval.overview import OverviewPaths
 
 
@@ -77,6 +78,9 @@ class GraphDeps:
     # D-064: runners and demos keep "raise" (D-043); only the chat service passes "continue"
     condense_on_error: CondenseOnError = "raise"
     condense_max_chars: int = 500  # settings.condense_max_chars
+    # D-046/D-051: neighbor expansion + context budget on the relevant chunks; None = the
+    # relevant chunks as graded (closed runners and older tests); the app wires the builder
+    context: ContextBuilder | None = None
 
 
 def build_graph(
@@ -127,6 +131,7 @@ def build_graph(
             mode=deps.grading_mode,
             workers=deps.grading_workers,
             prompt=deps.isrel_prompt,
+            context=deps.context,
         ),
     )
     g.add_edge("retrieve", "is_relevant")

@@ -58,6 +58,12 @@ def citations_from(state: GraphState, owner_id: str, lookup: ChunkLookup) -> lis
         return []
     sources = [s for st in state.get("verified_statements") or [] for s in st.sources]
     chunks = lookup(owner_id, list(dict.fromkeys(s.chunk_id for s in sources if s.chunk_id)))
+    # review finding 3: a document deleted while the question ran is gone from storage, but
+    # its record is still in this pass's state; the citation then reads back as deleted
+    for record in [*(state.get("relevant_docs") or []), *(state.get("docs") or [])]:
+        rid = getattr(record, "chunk_id", None)
+        if rid is not None and rid not in chunks and record.owner_id == owner_id:
+            chunks[rid] = record
     out, seen = [], set()
     for s in sources:
         chunk = chunks.get(s.chunk_id or "")

@@ -417,3 +417,57 @@ def test_an_empty_collection_name_is_explained() -> None:
     at = run(FakeClient(key_source="ui"))
     at.sidebar.button(key="FormSubmitter:new_collection-Create").click().run()
     assert any("name" in str(w.value).lower() for w in at.sidebar.warning)
+
+
+# ------------------------------------------------------- pre-Phase-7 review: small items
+
+
+def test_a_report_is_shown_as_plain_lines() -> None:  # C1
+    at = run(FakeClient())
+    shown = texts(at)
+    assert "Status: ready" in shown and "Parts: 5" in shown
+    assert "Summary: not made yet" in shown
+    assert len(at.json) == 0
+
+
+def test_upload_files_reports_each_file_and_counts_successes() -> None:  # C2
+    from app.ui.streamlit_app import upload_files
+
+    class Mixed(FakeClient):
+        def upload(self, cid, filename, data):
+            if filename == "bad.pdf":
+                raise ApiError(422, "UploadRejectedError", "PDF could not be opened")
+            return super().upload(cid, filename, data)
+
+    class File:
+        def __init__(self, name):
+            self.name = name
+
+        def getvalue(self):
+            return b"x"
+
+    notes, ok = upload_files(Mixed(), "c1", [File("a.txt"), File("bad.pdf")])
+    assert ok == 1
+    assert notes[0] == ("success", "a.txt: processing")
+    assert notes[1][0] == "error" and "bad.pdf" in notes[1][1]
+
+
+def test_the_upload_box_is_new_after_each_upload_round() -> None:  # C2
+    at = run(FakeClient())
+    assert at.session_state["upload_round"] == 0
+    at.session_state["upload_round"] = 1
+    at.run()
+    assert "uploads_1" in at.session_state and "uploads_0" not in at.session_state
+
+
+def test_the_request_count_is_read_after_the_question() -> None:  # C4
+    class Counting(FakeClient):
+        def usage(self):
+            asked = sum(1 for c in self.calls if c[0] == "ask")
+            return {"key": self.key, "models": [{"model": "m", "requests_today": 5 * asked,
+                                                 "budget": 450}]}  # fmt: skip
+
+    at = run(Counting(key_source="ui"))
+    at.chat_input[0].set_value("q").run()
+    captions = [c.value for c in at.sidebar.caption]
+    assert "Requests today on this key: 5 of 450" in captions

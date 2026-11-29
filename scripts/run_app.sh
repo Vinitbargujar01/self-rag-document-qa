@@ -49,6 +49,7 @@ API_CMD+=(uvicorn --factory app.api.main:create_from_env --host 127.0.0.1 --port
 
 PIDS=()
 stop() {
+  trap - INT TERM EXIT  # run once: Ctrl-C would otherwise trigger INT and then EXIT
   echo; echo "Stopping the app..."
   for pid in "${PIDS[@]:-}"; do [ -n "$pid" ] && kill "$pid" 2>/dev/null || true; done
   wait 2>/dev/null || true

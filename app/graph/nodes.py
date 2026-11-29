@@ -58,6 +58,7 @@ from app.prompts import (
     SPLIT_USER,
     SPLIT_VERSION,
 )
+from app.retrieval.context import ContextBuilder
 from app.retrieval.naive import ChunkRecord
 from app.retrieval.overview import OverviewPaths, pick_summaries
 from app.textnorm import normalize_for_match, quote_in_text
@@ -72,6 +73,11 @@ class AnalyzeDecision(BaseModel):
         "instructions."
     )
     reason: str = Field(description="One short sentence explaining the choice.")
+
+
+def count(n: int, word: str, plural: str | None = None) -> str:
+    """'1 chunk', '2 chunks': trace text with the right singular or plural."""
+    return f"{n} {word if n == 1 else plural or word + 's'}"
 
 
 def _entry(
@@ -256,7 +262,7 @@ def _comparison_search(
     return {
         "docs": [c for c, _ in merged.values()],
         "rerank_scores": [s for _, s in merged.values()],
-        "trace": [_entry("retrieve", f"{len(merged)} chunks", reason, start)],
+        "trace": [_entry("retrieve", count(len(merged), "chunk"), reason, start)],
     }
 
 
@@ -303,7 +309,7 @@ def retrieve(
     return {
         "docs": [c for c, _ in hits],
         "rerank_scores": [s for _, s in hits],
-        "trace": [_entry("retrieve", f"{len(hits)} chunks", reason, start)],
+        "trace": [_entry("retrieve", count(len(hits), "chunk"), reason, start)],
     }
 
 
@@ -456,9 +462,12 @@ def is_relevant(
     mode: GradingMode,
     workers: int,
     prompt: IsrelPrompt = 1,
+    context: ContextBuilder | None = None,
 ) -> dict:
     """Keeps the chunks relevant to asked(state) (never the search query: the answer
-    is for the question). Zero relevant chunks lead to a rewrite (rule 2, 4.7)."""
+    is for the question). Zero relevant chunks lead to a rewrite (rule 2, 4.7). With a
+    context builder, the relevant chunks get their neighbors and the budget (D-046, D-051),
+    so generation, IsSUP and revision all see the same context."""
     start = time.perf_counter()
     docs = list(state.get("docs") or [])
     calls = state.get("llm_calls", 0)
@@ -484,6 +493,9 @@ def is_relevant(
         raise ValueError(f"unknown grading mode {mode!r}")
     relevant = [c for c, keep in zip(docs, flags, strict=True) if keep]
     decision = f"{len(relevant)} of {len(docs)} relevant"
+    if context is not None and relevant:
+        relevant = context(state["owner_id"], state["collection_id"], relevant)
+        reason += f"; context: {count(len(relevant), 'chunk')} after expansion and budget"
     return {
         "relevant_docs": relevant,
         "llm_calls": calls + len(infos),
@@ -630,7 +642,7 @@ def generate_from_context(state: GraphState, *, llm: LLMClient, prompt: Generate
         label="generate_from_context",
     )
     statements, unknown = resolve_statements(out, relevant)
-    reason = f"from {len(relevant)} relevant chunks; unverified until IsSUP (4.4)"
+    reason = f"from {count(len(relevant), 'relevant chunk')}; unverified until IsSUP (4.4)"
     if unknown:
         reason += f"; unknown tags {unknown}"
     no_source = [str(i) for i, s in enumerate(statements, 1)
@@ -643,7 +655,9 @@ def generate_from_context(state: GraphState, *, llm: LLMClient, prompt: Generate
         "answer": render_answer(statements, out.not_covered, asked(state)),
         "llm_calls": calls + 1,
         "trace": [
-            _entry("generate_from_context", f"{len(statements)} statements", reason, start, info)
+            _entry(
+                "generate_from_context", count(len(statements), "statement"), reason, start, info
+            )
         ],
     }
 
@@ -774,7 +788,9 @@ def support_check(
         return SupportResult("no_support", [], [], None, "no statements")
     failed, tagged = _passing(statements, chunks)
     if not tagged:
-        reason = f"code check: 0 of {len(statements)} statements have a valid source; no call"
+        reason = (
+            f"code check: 0 of {count(len(statements), 'statement')} have a valid source; no call"
+        )
         return SupportResult("no_support", [], failed, None, reason)
     out, info = llm.structured(
         "issup",
@@ -905,7 +921,9 @@ def revise_answer(state: GraphState, *, llm: LLMClient) -> dict:
         "answer": None,
         "revise_tries": tries,
         "llm_calls": state.get("llm_calls", 0) + 1,
-        "trace": [_entry("revise_answer", f"{len(statements)} statements", reason, start, info)],
+        "trace": [
+            _entry("revise_answer", count(len(statements), "statement"), reason, start, info)
+        ],
     }
 
 
@@ -1077,12 +1095,12 @@ def fallback(state: GraphState, *, max_revisions: int) -> dict:
             and state.get("revise_tries", 0) >= max_revisions
         )
         kind, confidence = "partial", "medium" if at_cap else "low"
-        reason = f"{len(verified)} verified statements shown"
+        reason = f"{count(len(verified), 'verified statement')} shown"
     else:
         tried = list(dict.fromkeys(state.get("queries_tried") or [asked(state)]))
         answer = NOT_FOUND.format(queries="; ".join(f'"{q}"' for q in tried))
         kind, confidence = "not_found", "low"
-        reason = f"nothing verified; {len(tried)} queries tried"
+        reason = f"nothing verified; {count(len(tried), 'query', 'queries')} tried"
     return {
         "answer": answer,
         "answer_kind": kind,

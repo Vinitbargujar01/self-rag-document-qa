@@ -164,11 +164,15 @@ class KeyCheck:
     missing_models: list[str]
 
 
+KEY_CHECK_TIMEOUT_MS = 15_000  # a key check never hangs the panel
+
+
 def google_lister(key: str) -> list[str]:
     """Google's model listing with this key (no generation request; scripts/list_models.py)."""
     from google import genai
+    from google.genai import types
 
-    client = genai.Client(api_key=key)
+    client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=KEY_CHECK_TIMEOUT_MS))
     out = []
     for model in client.models.list():
         if "generateContent" in (model.supported_actions or []):
