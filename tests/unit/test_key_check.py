@@ -55,3 +55,30 @@ def test_a_network_error_is_reported() -> None:
 
     result = check_key(KEY, get_settings(), lister)
     assert not result.ok and "connection refused" in result.message
+
+
+def test_the_model_listing_has_a_timeout(monkeypatch) -> None:  # pre-Phase-7 review, C5
+    import google.genai as genai
+
+    from app.keys import KEY_CHECK_TIMEOUT_MS, google_lister
+
+    seen = {}
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            seen.update(kwargs)
+            self.models = type("M", (), {"list": staticmethod(lambda: [])})()
+
+    monkeypatch.setattr(genai, "Client", FakeClient)
+    assert google_lister("k") == []
+    assert seen["http_options"].timeout == KEY_CHECK_TIMEOUT_MS == 15_000
+
+
+def test_a_listing_that_times_out_is_a_clear_refusal() -> None:
+    import httpx
+
+    def slow(key):
+        raise httpx.ReadTimeout("timed out")
+
+    out = check_key("AIza-slow", get_settings(), slow)
+    assert not out.ok and "timed out" in out.message and "AIza-slow" not in out.message

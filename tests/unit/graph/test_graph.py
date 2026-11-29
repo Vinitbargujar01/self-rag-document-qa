@@ -552,3 +552,114 @@ def test_graph_passes_continue_to_the_condense_step(answer_llm) -> None:
         )  # fmt: skip
     )
     assert out["trace"][0]["decision"] == "failed" and out["retrieval_query"] == "And that one?"
+
+
+# ------------------------------------- pre-Phase-7 review: "verified" is earned (rule 3)
+
+
+def run_fresh(answer_llm, respond, question=Q, **deps_extra):
+    """run() without the shared LLM cache: these tests loop over scripts, and the same
+    prompt from an earlier script must not be replayed."""
+    llm, _ = answer_llm(FakeAnswerBackend(respond=respond), llm_cache_enabled=False)
+    deps = GraphDeps(llm=llm, retriever=PassRetriever(), list_documents=DocList(), k=5,
+                     **deps_extra)  # fmt: skip
+    out = build_graph(deps).invoke(initial_state(question, owner_id="u1", collection_id="c1"),
+                                   {"recursion_limit": 50})  # fmt: skip
+    return out, [e["node"] for e in out["trace"]]
+
+
+TRUST_SCRIPTS = {
+    "zero relevant": dict(isrel=[False]),
+    "never supported": dict(issup=["no_support"]),
+    "always partial": dict(issup=["partially_supported"]),
+    "never useful": dict(isuse=["not_useful"]),
+    "partial then none": dict(issup=["partially_supported"] * 3 + ["no_support"]),
+    "partial then full": dict(issup=["partially_supported", "fully_supported"]),
+    "supported": dict(),
+}
+
+
+def test_verified_always_means_supported_and_useful(answer_llm) -> None:
+    """Every script, every call limit, lookup and comparison: an answer is labelled verified
+    only after IsSUP said fully supported and IsUSE said useful; every other end is partial
+    or not found from the fallback (Review Focus 1)."""
+    seen = set()
+    for name, script in TRUST_SCRIPTS.items():
+        for limit in (20, 8, 5):
+            for question in (Q, "Compare A and B"):
+                out, path = run_fresh(answer_llm, scripted(**script), question=question,
+                                      max_llm_calls=limit)  # fmt: skip
+                case = (name, limit, question)
+                seen.add(out["answer_kind"])
+                if out["answer_kind"] == "verified":
+                    assert path[-1] == "is_use", case
+                    assert (out["issup"], out["isuse"]) == ("fully_supported", "useful"), case
+                else:
+                    assert path[-1] == "fallback", case
+                    assert out["answer_kind"] in {"partial", "not_found"}, case
+    assert seen == {"verified", "partial", "not_found"}
+
+
+def test_a_never_supported_answer_is_never_verified(answer_llm) -> None:
+    out, path, _ = run(answer_llm, scripted(issup=["no_support"]))
+    assert out["answer_kind"] == "not_found" and path[-1] == "fallback"
+    assert "is_use" not in path
+
+
+def test_a_failed_condense_still_needs_issup_and_isuse(answer_llm) -> None:  # Review Focus 2
+    from app.graph.nodes import CondenseDecision
+
+    def condense_fails(script):
+        inner = scripted(**script)
+
+        def respond(schema, messages):
+            if schema is CondenseDecision:
+                raise ValueError("output did not parse")
+            return inner(schema, messages)
+
+        return respond
+
+    history = [("user", "q"), ("assistant", "a")]
+    for script, expected in ((dict(issup=["no_support"]), "not_found"), (dict(), "verified")):
+        llm, _ = answer_llm(
+            FakeAnswerBackend(respond=condense_fails(script)), llm_cache_enabled=False
+        )
+        deps = GraphDeps(llm=llm, retriever=PassRetriever(), list_documents=DocList(), k=5,
+                         condense_on_error="continue")  # fmt: skip
+        out = build_graph(deps).invoke(
+            initial_state(
+                "And that one?", owner_id="u1", collection_id="c1", chat_history=history
+            ),  # fmt: skip
+            {"recursion_limit": 50},
+        )
+        assert out["trace"][0]["decision"] == "failed"
+        assert out["answer_kind"] == expected
+
+
+def test_the_context_builder_shapes_what_the_generator_sees(answer_llm) -> None:
+    """Review finding 2 (D-046, D-051): with a context builder in the deps, the relevant
+    chunks become the built context (here: one added neighbor) that generation, IsSUP and
+    revision resolve against, and the trace says so."""
+    seen, calls = [], []
+
+    def build_context(owner_id, collection_id, relevant):
+        calls.append((owner_id, collection_id, [c.chunk_id for c in relevant]))
+        return [*relevant, rec("c9")]
+
+    inner = scripted()
+
+    def respond(schema, messages):
+        if schema in (GeneratedAnswer, SupportDecision):
+            seen.append((schema.__name__, messages[-1][1]))
+        return inner(schema, messages)
+
+    llm, _ = answer_llm(FakeAnswerBackend(respond=respond), llm_cache_enabled=False)
+    deps = GraphDeps(llm=llm, retriever=FixedRetriever(["c1", "c2"]), list_documents=DocList(),
+                     k=5, context=build_context)  # fmt: skip
+    out = build_graph(deps).invoke(initial_state(Q, owner_id="u1", collection_id="c1"))
+    assert calls == [("u1", "c1", ["c1", "c2"])]
+    assert [c.chunk_id for c in out["relevant_docs"]] == ["c1", "c2", "c9"]
+    [generator] = [text for name, text in seen if name == "GeneratedAnswer"]
+    assert "text c9" in generator  # IsSUP is shown only cited passages (issup_messages)
+    entry = next(e for e in out["trace"] if e["node"] == "is_relevant")
+    assert entry["decision"] == "2 of 2 relevant" and "context: 3 chunks" in entry["reason"]

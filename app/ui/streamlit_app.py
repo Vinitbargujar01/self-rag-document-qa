@@ -99,7 +99,7 @@ def hint(err: ApiError) -> str:
 # ---------------------------------------------------------------------- sidebar
 
 
-def key_panel(client, key: dict) -> None:
+def key_panel(client, key: dict):
     st.sidebar.header("API key")
     source, kid = key.get("source"), key.get("key_id")
     if source == "ui":
@@ -124,15 +124,20 @@ def key_panel(client, key: dict) -> None:
             st.rerun()
         except ApiError as err:
             st.sidebar.error(hint(err))
+    return st.sidebar.container()  # filled at the end of the run (show_usage)
+
+
+def show_usage(client, slot) -> None:
+    """Today's requests on the key in use, read after any question this run asked."""
     try:
         usage = client.usage()
         if usage["key"].get("source") != "none":
             for row in usage["models"]:
-                st.sidebar.caption(
+                slot.caption(
                     f"Requests today on this key: {row['requests_today']} of {row['budget']}"
                 )
     except ApiError as err:
-        st.sidebar.caption(hint(err))
+        slot.caption(hint(err))
 
 
 def send_key(client) -> None:
@@ -201,26 +206,52 @@ def summary_label(doc: dict) -> str:
     return f"summary {status}"
 
 
+def report_lines(report: dict) -> list[str]:
+    """A document's report as short plain lines (not raw JSON)."""
+    lines = [f"Status: {report.get('status')}", f"Parts: {report.get('chunks')}"]
+    if report.get("pages") is not None:
+        lines.append(f"Pages: {report['pages']}")
+    lines.append("Summary: " + summary_label(report).removeprefix("summary "))
+    if report.get("summary_error") and report.get("summary_error") != "not requested":
+        lines.append(f"Summary problem: {report['summary_error']}")
+    for note in report.get("validation_notes") or []:
+        lines.append(f"Note: {note}")
+    return lines
+
+
+def upload_files(client, cid: str, files) -> tuple[list[tuple[str, str]], int]:
+    """Send each file; returns ([(kind, message)], number accepted)."""
+    notes, ok = [], 0
+    for f in files:
+        try:
+            result = client.upload(cid, f.name, f.getvalue())
+            note = "already in this collection" if result["status"] == "duplicate" else "processing"
+            notes.append(("success", f"{plain(f.name)}: {note}"))
+            ok += 1
+        except ApiError as err:
+            notes.append(("error", f"{plain(f.name)}: {hint(err)}"))
+    return notes, ok
+
+
 def documents_tab(client, collection: dict, has_key: bool) -> None:
     cid = collection["id"]
     if note := st.session_state.pop("doc_note", None):
         st.success(note)
+    for kind, text in st.session_state.pop("upload_notes", []):
+        (st.success if kind == "success" else st.error)(text)
+    st.session_state.setdefault("upload_round", 0)
     files = st.file_uploader(
         "Add PDF, Word, text or Markdown files", type=["pdf", "docx", "txt", "md"],
-        accept_multiple_files=True, key="uploads",
+        accept_multiple_files=True, key=f"uploads_{st.session_state['upload_round']}",
     )  # fmt: skip
     if files and st.button("Upload", key="upload_button", type="primary"):
-        for f in files:
-            try:
-                result = client.upload(cid, f.name, f.getvalue())
-                note = (
-                    "already in this collection"
-                    if result["status"] == "duplicate"
-                    else "processing"
-                )
-                st.success(f"{plain(f.name)}: {note}")
-            except ApiError as err:
-                st.error(f"{plain(f.name)}: {hint(err)}")
+        notes, ok = upload_files(client, cid, files)
+        if ok:  # a fresh, empty upload box, so a second click cannot send the files again
+            st.session_state["upload_notes"] = notes
+            st.session_state["upload_round"] += 1
+            st.rerun()
+        for kind, text in notes:
+            (st.success if kind == "success" else st.error)(text)
     st.button("Refresh status", key="refresh_docs")
     docs = client.documents(cid)
     if not docs:
@@ -233,9 +264,8 @@ def documents_tab(client, collection: dict, has_key: bool) -> None:
             if doc.get("error"):
                 st.error(plain(doc["error"]))
             report = client.report(doc["id"])
-            details = {k: report.get(k) for k in ("status", "pages", "chunks", "summary_status",
-                                                  "summary_error", "validation_notes")}  # fmt: skip
-            st.json(details, expanded=False)
+            for line in report_lines(report):
+                st.markdown(plain(line))
             if doc["status"] == "ready" and doc.get("summary_status") != "done":
                 most = client.summary_estimate(doc["id"])["max_requests"]
                 if st.button(
@@ -389,7 +419,7 @@ def main() -> None:
 
 
 def page(client) -> None:
-    key_panel(client, client.key_status())
+    usage_slot = key_panel(client, client.key_status())
     key = client.key_status()
     has_key = key.get("source") != "none"
     collection = collection_picker(client)
@@ -398,12 +428,13 @@ def page(client) -> None:
         st.markdown("1. Add your API key (sidebar)\n2. Choose or create a collection (sidebar)\n"
                     "3. Upload documents\n4. Ask questions")  # fmt: skip
         st.info("Create a collection in the sidebar to begin.")
-        return
-    documents, chat = st.tabs(["Documents", "Chat"])
-    with documents:
-        documents_tab(client, collection, has_key)
-    with chat:
-        chat_tab(client, collection, has_key)
+    else:
+        documents, chat = st.tabs(["Documents", "Chat"])
+        with documents:
+            documents_tab(client, collection, has_key)
+        with chat:
+            chat_tab(client, collection, has_key)
+    show_usage(client, usage_slot)
 
 
 if __name__ == "__main__":  # Streamlit runs the script as __main__; tests import the helpers

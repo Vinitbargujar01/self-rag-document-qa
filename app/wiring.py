@@ -8,7 +8,9 @@ the chat service. Startup sends no request.
 
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import dataclass
+from pathlib import Path
 
 from app.chat import ChatService
 from app.config import Settings
@@ -17,13 +19,20 @@ from app.ingestion.service import IngestionService, build_service
 from app.keys import ApiKeys
 from app.llm import GeminiBackend, LLMClient, UsageStore
 from app.retrieval.build import build_retriever
-from app.retrieval.live import LiveKeywordRetriever, LiveVectorRetriever, chunk_lookup
+from app.retrieval.context import ContextBuilder, make_context_builder
+from app.retrieval.live import (
+    LiveKeywordRetriever,
+    LiveVectorRetriever,
+    chunk_lookup,
+    read_connection,
+)
+from app.retrieval.naive import load_chunks
 from app.retrieval.overview import OverviewPaths, service_summaries
 from app.storage.chats import ChatStore
 
 
 def graph_deps_from_settings(
-    settings: Settings, *, llm, retriever, list_documents, overview
+    settings: Settings, *, llm, retriever, list_documents, overview, context=None
 ) -> GraphDeps:
     """Every value from settings, as the closed runners use them (`eval/group3_demo.py`
     group3_deps); condensing goes on with the user's question on an error (D-064)."""
@@ -45,6 +54,25 @@ def graph_deps_from_settings(
         max_comparison_targets=settings.max_comparison_targets,
         condense_on_error="continue",
         condense_max_chars=settings.condense_max_chars,
+        context=context,
+    )
+
+
+def app_context_builder(settings: Settings, db_path: Path, count_tokens) -> ContextBuilder:
+    """Neighbor expansion and the context budget as configured (D-046), over live storage
+    (pre-Phase-7 review finding 2: D-051 placed them in the graph)."""
+
+    def load(owner_id: str, collection_id: str):
+        with closing(read_connection(db_path)) as con:
+            return load_chunks(con, owner_id, collection_id)
+
+    return make_context_builder(
+        neighbor_expansion=settings.neighbor_expansion,
+        window=settings.neighbor_window,
+        context_budget=settings.context_budget,
+        budget_tokens=settings.context_budget_tokens,
+        load_chunks=load,
+        count_tokens=count_tokens,
     )
 
 
@@ -57,6 +85,7 @@ class AppServices:
     retriever: object
     graph: object
     chats: ChatService
+    context: ContextBuilder
 
 
 def build_app_services(
@@ -81,6 +110,7 @@ def build_app_services(
         LiveVectorRetriever(db_path, ingestion.vectors, ingestion.embedder),
         LiveKeywordRetriever(db_path),
     )
+    context = app_context_builder(settings, db_path, ingestion.chunker.tok.count)
     overview = OverviewPaths(
         service_summaries(ingestion),
         ingestion.embedder,
@@ -95,6 +125,7 @@ def build_app_services(
             retriever=retriever,
             list_documents=ingestion.list_documents,
             overview=overview,
+            context=context,
         )
     )
     chats = ChatService(
@@ -104,4 +135,4 @@ def build_app_services(
         chunk_lookup(db_path),
         list_documents=ingestion.list_documents,
     )
-    return AppServices(settings, keys, llm, ingestion, retriever, graph, chats)
+    return AppServices(settings, keys, llm, ingestion, retriever, graph, chats, context)

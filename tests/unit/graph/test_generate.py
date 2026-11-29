@@ -157,3 +157,11 @@ def test_generate_v2_is_used_when_asked(answer_llm) -> None:
     llm, backend = answer_llm(FakeAnswerBackend(respond=answer()))
     generate_from_context(state_with(RELEVANT, question="v2 q?"), llm=llm, prompt=2)
     assert backend.calls[0][1][0][1] == GENERATE_SYSTEM_V2
+
+
+def test_trace_counts_use_the_singular_for_one() -> None:  # pre-Phase-7 review, C3
+    from app.graph.nodes import count
+
+    assert [count(n, "chunk") for n in (0, 1, 2)] == ["0 chunks", "1 chunk", "2 chunks"]
+    assert count(1, "verified statement") == "1 verified statement"
+    assert count(1, "query", "queries") == "1 query" and count(3, "query", "queries") == "3 queries"

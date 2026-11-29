@@ -41,3 +41,45 @@ def order_strong_ends(groups: Sequence[Sequence[ChunkRecord]]) -> Groups:
     if len(out) < 3:
         return out
     return [out[0], *out[2:], out[1]]
+
+
+ContextBuilder = Callable[[str, str, list[ChunkRecord]], list[ChunkRecord]]
+
+
+def make_context_builder(
+    *,
+    neighbor_expansion: bool,
+    window: int,
+    context_budget: bool,
+    budget_tokens: int,
+    load_chunks: Callable[[str, str], Sequence[ChunkRecord]],
+    count_tokens: Callable[[str], int],
+) -> ContextBuilder:
+    """The Phase 3 context (D-046) for the graph (D-051, wired after the pre-Phase-7
+    review): the relevant chunks in rank order -> neighbors added, the budget applied, the
+    strongest group first and the second strongest last. Summary sentences (overview
+    answers, ids `sum:...`) get no neighbors. `load_chunks(owner_id, collection_id)`
+    returns that collection's chunks, this owner's only."""
+    from app.baseline import format_document  # app.baseline imports this package
+    from app.retrieval.expand import expand_groups, flatten
+
+    def build(owner_id: str, collection_id: str, relevant: list[ChunkRecord]) -> list[ChunkRecord]:
+        if not relevant or not (neighbor_expansion or context_budget):
+            return list(relevant)
+        plain = [c for c in relevant if not c.chunk_id.startswith("sum:")]
+        if neighbor_expansion and plain:
+            expanded = iter(expand_groups(plain, load_chunks(owner_id, collection_id), window))
+        else:
+            expanded = iter([c] for c in plain)
+        groups = [[c] if c.chunk_id.startswith("sum:") else next(expanded) for c in relevant]
+        if context_budget:
+            groups = apply_budget(
+                groups,
+                lambda c: count_tokens(format_document(c)),
+                budget_tokens,
+                [c.chunk_id for c in relevant],
+            )
+            groups = order_strong_ends(groups)
+        return flatten(groups)
+
+    return build

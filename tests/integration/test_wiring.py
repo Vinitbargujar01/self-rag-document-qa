@@ -111,3 +111,40 @@ def test_a_key_switch_between_questions_moves_the_next_question(app) -> None:
 def test_the_graph_is_compiled_once(app) -> None:
     services, _ = app
     assert services.chats.graph is services.graph
+
+
+def test_the_chat_lookup_resolves_summary_sentences(app) -> None:
+    """Review finding 1: an overview answer cites summary sentences (ids `sum:<doc>:<i>`);
+    the chat lookup must find them, for this owner only, or the answer has no Sources."""
+    services, _ = app
+    svc = services.ingestion
+    cid, ids = build_index(svc, "local", ["px114_maintenance_log.txt"])
+    doc = ids["px114_maintenance_log.txt"]
+    with svc.db.tx() as con:
+        con.execute(
+            "INSERT INTO summary_sentences (document_id, owner_id, collection_id, idx, text,"
+            " locators) VALUES (?, ?, ?, ?, ?, ?)",
+            (doc, "local", cid, 0, "A log of plant events.", '[{"lines": [1, 12]}]'),
+        )
+    found = services.chats.lookup("local", [f"sum:{doc}:0", f"sum:{doc}:7"])
+    assert list(found) == [f"sum:{doc}:0"]
+    record = found[f"sum:{doc}:0"]
+    assert (record.document_id, record.file_name) == (doc, "px114_maintenance_log.txt")
+    assert record.text == "A log of plant events." and record.line_start == 1
+    assert services.chats.lookup("someone-else", [f"sum:{doc}:0"]) == {}
+
+
+def test_the_app_graph_gets_expansion_and_the_budget(app) -> None:
+    """Review finding 2: the app's context builder adds a chunk's neighbors from live
+    storage (this owner and collection only) and keeps the budget (D-046, D-051)."""
+    services, _ = app
+    assert services.settings.neighbor_expansion and services.settings.context_budget
+    cid, _ = build_index(services.ingestion, "local", ["halcyon7_user_manual.docx"])
+    build_index(services.ingestion, "someone-else", ["halcyon7_user_manual.docx"])
+    hits = [r for r, _ in services.retriever.search("local", cid, "E-47 inlet pressure", 5)]
+    middle = next(r for r in hits if r.chunk_index > 0)
+    built = services.context("local", cid, [middle])
+    assert [c.chunk_index for c in built] == [middle.chunk_index - 1, middle.chunk_index,
+                                              middle.chunk_index + 1][: len(built)]  # fmt: skip
+    assert len(built) >= 2 and all(c.owner_id == "local" for c in built)
+    assert all(c.collection_id == cid for c in built)

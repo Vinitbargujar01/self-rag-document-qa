@@ -242,3 +242,22 @@ def test_an_error_in_the_graph_stores_nothing_and_is_raised(make) -> None:
         for kind, _ in service.ask_stream("u1", conv, "What does warning W-12 mean?"):
             seen.append(kind)
     assert "reply" not in seen and store.turns("u1", conv) == []
+
+
+def test_a_chunk_deleted_during_the_question_keeps_its_citation() -> None:
+    """Review finding 3: the document is deleted while the question runs, so the lookup at
+    the end misses the chunk; the citation comes from the pass's own record (this owner's
+    only) and reads back as "document deleted"."""
+    source = ResolvedSource("C1", "k1", "the seal is worn", "[x]")
+    state = {"answer_kind": "verified", "verified_statements": [DraftStatement("A.", [source])],
+             "relevant_docs": [CHUNK], "docs": [CHUNK]}  # fmt: skip
+    empty = lookup_from_records([])
+    assert citations_from(state, "u1", empty) == [
+        {
+            "document_id": "d1",
+            "file_name": "pump.docx",
+            "locator": "[x]",
+            "quote": "the seal is worn",
+        }  # fmt: skip
+    ]
+    assert citations_from(state, "u2", empty) == []  # never another owner's record
