@@ -112,5 +112,51 @@ do next, empty states with an action. Its web font was not used (no web loads).
 answer), 11/17 (citations as the service built them, "document deleted" marked), 19 (plain
 text everywhere, including file names and server messages), the key never kept in the UI.
 
-## Checkpoint questions
-(three questions, answers withheld, at the end of the phase)
+### (f) Checked by hand (owner, 2026-11-29, no key, 0 requests)
+`scripts/run_app.sh`: key panel "No API key yet"; benchmark selected; 5 documents ready with
+summaries, report opens; a TXT upload went processing -> ready (2 parts, "summary not made
+yet", Summarize "at most 4 requests" greyed out); delete without the tick box gave a reminder,
+with it the document left the list; the E-47 conversation showed both verified answers,
+sources and the reflection trace; the question box was disabled; Ctrl-C stopped both parts.
+Item 7 (new collection) skipped: there is no collection delete yet.
+
+### Live check 6.2: key switch through the UI (owner, 2026-11-29 PT, retries default)
+Cap 40 generation requests + 2 model listings; **11 sent, 0 failures**.
+- Key A (id `5285621dcbf21934`) checked with a model listing and used. New conversation,
+  document filter px114_maintenance_log.txt: "What is recorded in the PX114 maintenance
+  log?" -> **verified**, confidence medium, cited [px114_maintenance_log.txt, lines 1-12];
+  6 steps, none cached (5 requests).
+- Switched to key B (id `ee3ea39c4eef2ba4`, a different key). Follow-up in the same
+  conversation: "Which of those entries is the most recent?" -> condense rewrote it to a
+  standalone question; **verified**, confidence medium: 2025-12-15, Line 3 commissioned,
+  capacity 240,000 units per year (matches the log); 7 steps, none cached (6 requests).
+- `scripts/usage.py`: environment-key counter 0 (untouched); key A 5, key B 6, each against
+  450. Each key searched for with `read -s K; grep -rlF "$K" appdata storage`: **not found**
+  for both.
+- Owner note: one key was typed on the command line by mistake (visible in a screenshot and
+  in shell history), so the owner was asked to delete that key at Google and remove the
+  history line. The app itself stored neither key.
+
+### (g) Tests and lint at the end of the phase (2026-11-29)
+- `HF_HUB_OFFLINE=1 uv run pytest -q` -> 1210 passed, 2 deselected
+- `ruff check` all passed; `ruff format --check` 184 files formatted; `check_spec.py` OK
+- Gemini requests for the whole phase: 18 (6.1: 7, 6.2: 11) of the 81 maximum.
+
+### Small items left for later (none blocks use)
+- Report shown as raw JSON; the upload box keeps the file after an upload; trace wording
+  "1 chunks", "1 statements"; the sidebar request count updates one click late.
+- From the reviews: any string sent as a key is masked in logs afterwards; an upload holds two
+  copies in memory; the key check has no timeout; the old key's model objects stay cached; the
+  409 hint always mentions a running question; repeated API calls per rerun; a failed first
+  question leaves an empty conversation; clicking during a stream cancels it; run_app.sh
+  prints "Stopping" twice, puts the token on curl's command line, and with `--env-key` a shell
+  `GOOGLE_API_KEY` wins over `.env`; a bare 403 after an API-only restart.
+- Still unverified: whether a model listing counts against quota.
+
+## Checkpoint questions (answers withheld)
+1. While a question is running, the API refuses a key change with 409. What would go wrong
+   with that question, and with its trace and counters, if the change were allowed?
+2. In the manual check, almost every step of the E-47 trace was ticked "cached"; in the live
+   check none were. Why, and why did the live check need a new question?
+3. A web page open in your browser sends a request to `127.0.0.1:8765/settings/api-key`.
+   Name the two guards that stop it and what each one checks.
