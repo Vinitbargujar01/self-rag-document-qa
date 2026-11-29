@@ -12,6 +12,7 @@ from app.llm import (
     RateLimitedError,
     RateLimiter,
     UsageStore,
+    cache_key,
 )
 from tests.conftest import FakeClock
 
@@ -214,3 +215,40 @@ def test_a_different_retrieved_passage_is_never_served_from_the_cache(settings) 
     for passage in ("<document>alpha</document>", "<document>beta</document>"):
         c.structured("summarizer", Answer, [("human", f"Q? {passage}")], "v1")
     assert backend.calls == 2
+
+
+# ---------------------------------------------- Phase 7 (D-069): a separate cache file
+
+
+def test_a_separate_cache_starts_empty_and_keeps_the_counter(settings) -> None:
+    backend = ScriptedBackend()
+    first = client(settings, backend, llm_cache_path=settings.storage_dir / "b.sqlite")
+    first.structured("summarizer", Answer, [("human", "x")], "v1")
+    first.structured("summarizer", Answer, [("human", "x")], "v1")
+    assert backend.calls == 1  # the second call came from file B
+    assert first.usage.requests_today(MODEL) == 1  # the counter stays in the usage file
+    assert first.usage.cache_get(cache_key(MODEL, [("human", "x")], settings.temperature,
+                                           Answer, "v1")) is None  # fmt: skip
+    other = client(settings, backend, llm_cache_path=settings.storage_dir / "c.sqlite")
+    other.structured("summarizer", Answer, [("human", "x")], "v1")
+    assert backend.calls == 2  # file C is empty: sent again
+
+
+def test_no_cache_path_keeps_todays_behaviour(settings) -> None:
+    backend = ScriptedBackend()
+    c = client(settings, backend)
+    c.structured("summarizer", Answer, [("human", "x")], "v1")
+    key = cache_key(MODEL, [("human", "x")], settings.temperature, Answer, "v1")
+    assert c.usage.cache_get(key) is not None and c.cache_get(key) is not None
+
+
+def test_dry_run_reads_the_separate_cache(settings) -> None:
+    from eval.baseline_run import _is_cached
+
+    backend = ScriptedBackend()
+    plain = client(settings, backend)
+    plain.structured("summarizer", Answer, [("human", "x")], "v1")  # in the usage file only
+    separate = client(settings, backend, llm_cache_path=settings.storage_dir / "b.sqlite")
+    assert not _is_cached(separate, "summarizer", Answer, [("human", "x")], "v1")
+    separate.structured("summarizer", Answer, [("human", "y")], "v1")
+    assert _is_cached(separate, "summarizer", Answer, [("human", "y")], "v1")

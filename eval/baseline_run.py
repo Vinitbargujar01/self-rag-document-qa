@@ -122,8 +122,9 @@ def _append(path: Path, row: dict) -> None:
 class FailureLedger:
     """Every failure of every run, so the daily total survives reruns (D-039)."""
 
-    def __init__(self, results_dir: Path) -> None:
-        self.path = Path(results_dir) / FAILURES_FILE
+    def __init__(self, results_dir: Path, path: Path | None = None) -> None:
+        # D-069: Phase 7 keeps one ledger for all arms, so the daily limits are per phase
+        self.path = Path(path) if path is not None else Path(results_dir) / FAILURES_FILE
 
     def record(self, stage: str, question_id: str, error: str) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -189,7 +190,7 @@ def _is_cached(llm: LLMClient, role: Role, schema: type[BaseModel], messages, ve
     if not llm.settings.llm_cache_enabled:
         return False
     key = cache_key(llm.model_for(role), messages, llm.settings.temperature, schema, version)
-    return llm.usage.cache_get(key) is not None
+    return llm.cache_get(key) is not None
 
 
 def _stop_reason(exc: Exception, in_a_row: int, in_run: int, settings) -> str | None:
@@ -242,10 +243,11 @@ def _run(
     dry_run: bool,
     summary_snapshot: Callable[[], object] | None,
     parse_failure_limit: int | None = None,
+    failures_path: Path | None = None,
 ) -> RunReport:
     """parse_failure_limit (4.2 Gemma runs, D-052): a parse failure becomes the job's result
     row, and the run stops when this many have happened. None keeps D-043: it ends the run."""
-    ledger = FailureLedger(out.parent)
+    ledger = FailureLedger(out.parent, failures_path)
     limit = llm.settings.baseline_max_failures_per_day
     if not dry_run and ledger.total_today() > limit:
         report.stopped = "failure_limit"
@@ -380,13 +382,17 @@ def run_judge(
     max_requests: int | None,
     dry_run: bool = False,
     summary_snapshot: Callable[[], object] | None = None,
+    answers_file: str = ANSWERS_FILE,
+    judged_file: str = JUDGED_FILE,
+    failures_path: Path | None = None,
+    stage: str = "judge",
 ) -> RunReport:
     _check_live(llm, max_requests, dry_run)
     results_dir = Path(results_dir)
     results_dir.mkdir(parents=True, exist_ok=True)
-    out = results_dir / JUDGED_FILE
-    report = RunReport("judge")
-    answers = {row["id"]: row for row in read_rows(results_dir / ANSWERS_FILE)}
+    out = results_dir / judged_file
+    report = RunReport(stage)
+    answers = {row["id"]: row for row in read_rows(results_dir / answers_file)}
     judged = {row["id"] for row in read_rows(out)}
     self_judged = llm.model_for("judge") == llm.model_for("generator")
     jobs: list[_Job] = []
@@ -421,7 +427,7 @@ def run_judge(
 
         jobs.append(_Job(q, messages, call))
     return _run(
-        "judge",
+        stage,
         jobs,
         report,
         llm=llm,
@@ -432,6 +438,7 @@ def run_judge(
         max_requests=max_requests,
         dry_run=dry_run,
         summary_snapshot=summary_snapshot,
+        failures_path=failures_path,
     )
 
 
@@ -472,6 +479,7 @@ def run_retrieval(
     collection_id: str,
     facts_by_id: dict[str, Fact],
     results_dir: Path,
+    out_file: str = RETRIEVAL_FILE,
 ) -> list[dict]:
     """hit@1/3/5, MRR and all-facts@5 for every question with source facts; no LLM call.
     The results file is rewritten on every run (retrieval is free to repeat)."""
@@ -484,7 +492,7 @@ def run_retrieval(
         facts = [facts_by_id[f] for f in q.fact_ids]
         hits = retriever.search(owner_id, collection_id, q.question, RETRIEVAL_DEPTH)
         rows.append(_retrieval_row(q, hits, facts, retriever, owner_id, collection_id))
-    (results_dir / RETRIEVAL_FILE).write_text(
+    (results_dir / out_file).write_text(
         "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), "utf-8"
     )
     return rows
