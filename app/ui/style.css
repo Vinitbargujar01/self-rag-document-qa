@@ -1,0 +1,67 @@
+/* Clean Pro (D-070): the app's only custom styling. Static: no web fonts, no remote files.
+   Selectors use Streamlit 1.67 data-testid attributes; check them after a Streamlit upgrade. */
+
+:root {
+  --sr-primary: #4F46E5;
+  --sr-text: #0F172A;
+  --sr-muted: #64748B;
+  --sr-border: #E2E8F0;
+  --sr-surface: #FFFFFF;
+  --sr-soft: #F8FAFC;
+  --sr-shadow: 0 1px 2px rgba(15, 23, 42, .06), 0 1px 3px rgba(15, 23, 42, .04);
+  --sr-shadow-hover: 0 6px 18px rgba(15, 23, 42, .10);
+}
+
+/* page */
+.block-container { max-width: 1180px; padding-top: 2.2rem; }
+h1 { font-weight: 800; letter-spacing: -0.025em; color: var(--sr-text); }
+/* slate to indigo, both ends at least 4.5:1 on white; solid colour where clipping is unsupported */
+@supports (-webkit-background-clip: text) or (background-clip: text) {
+  h1 {
+    background: linear-gradient(90deg, #0F172A 0%, #4F46E5 100%);
+    -webkit-background-clip: text; background-clip: text;
+    -webkit-text-fill-color: transparent; color: transparent;
+  }
+}
+
+/* sidebar */
+section[data-testid="stSidebar"] { border-right: 1px solid var(--sr-border); }
+section[data-testid="stSidebar"] h2, section[data-testid="stSidebar"] h3 {
+  font-size: 0.78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--sr-muted);
+}
+
+/* cards: metrics, bordered containers, expanders, chat messages */
+div[data-testid="stMetric"],
+div[data-testid="stVerticalBlockBorderWrapper"],
+div[data-testid="stExpander"] details {
+  background: var(--sr-surface);
+  border-radius: 12px;
+  box-shadow: var(--sr-shadow);
+  transition: box-shadow .2s ease, transform .2s ease;
+}
+div[data-testid="stMetric"]:hover,
+div[data-testid="stExpander"] details:hover { box-shadow: var(--sr-shadow-hover); }
+div[data-testid="stMetric"] { padding: 10px 14px; min-height: 0; }
+div[data-testid="stMetricValue"] { font-weight: 800; color: var(--sr-text); }
+div[data-testid="stMetricLabel"] { color: var(--sr-muted); }
+div[data-testid="stExpander"] summary { font-weight: 600; }
+div[data-testid="stChatMessage"] { background: transparent; }
+
+/* buttons */
+div[data-testid="stButton"] button, div[data-testid="stFormSubmitButton"] button {
+  border-radius: 10px; font-weight: 600; transition: background-color .15s ease, box-shadow .15s ease;
+}
+button[kind="primary"], button[data-testid="stBaseButton-primary"] {
+  box-shadow: 0 2px 8px rgba(79, 70, 229, .25);
+}
+
+/* tabs */
+button[data-baseweb="tab"] { font-weight: 600; }
+
+/* keyboard focus is always visible */
+:focus-visible { outline: 2px solid var(--sr-primary) !important; outline-offset: 2px; }
+
+/* respect the user's reduced-motion setting */
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}

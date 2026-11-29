@@ -137,7 +137,9 @@ def texts(at: AppTest) -> str:
 def test_the_app_renders_and_asks_for_a_key_first() -> None:
     at = run(FakeClient())
     assert not at.exception
-    assert any("No API key" in str(w.value) for w in at.sidebar.warning)
+    # Clean Pro: the badge says it; the sentence is a quiet caption, not a yellow box
+    assert any("No API key" in c.value for c in at.sidebar.caption)
+    assert not at.sidebar.warning
 
 
 def test_the_first_run_shows_the_four_steps_when_there_is_no_collection() -> None:
@@ -471,3 +473,93 @@ def test_the_request_count_is_read_after_the_question() -> None:  # C4
     at.chat_input[0].set_value("q").run()
     captions = [c.value for c in at.sidebar.caption]
     assert "Requests today on this key: 5 of 450" in captions
+
+
+# ------------------------------------------------------ D-070: Clean Pro badges and layout
+
+MALICIOUS = ["<img src=x onerror=alert(1)>", "![p](http://h)", "x] :red-badge[fake", "$5",
+             "1. item"]  # fmt: skip
+
+
+def test_badges_escape_document_text() -> None:
+    from app.ui.streamlit_app import badge, plain
+
+    for text in MALICIOUS:
+        out = badge(text, "gray")
+        assert out == f":gray-badge[{plain(text)}]"
+        assert out.count("-badge[") == 1  # a label can't open a second badge
+        assert "![p](" not in out and "<img" not in out.replace("\\<img", "")
+
+
+def test_long_labels_are_cut_with_an_ellipsis() -> None:
+    from app.ui.streamlit_app import badge
+
+    out = badge("a" * 60, "gray")
+    assert out == ":gray-badge[" + "a" * 48 + "…]"
+    assert badge("Ready", "green", ":material/check:") == ":green-badge[:material/check: Ready]"
+
+
+def test_badge_rejects_unknown_colors() -> None:
+    from app.ui.streamlit_app import badge
+
+    with pytest.raises(ValueError):
+        badge("x", "pink")
+
+
+def test_stats_row_counts_documents_parts_and_ready() -> None:
+    at = run(FakeClient())
+    metrics = {m.label: m.value for m in at.metric}
+    assert metrics == {"Documents": "1", "Searchable parts": "5", "Ready": "1"}
+
+
+def test_the_key_status_is_a_badge() -> None:
+    with_key = "\n".join(m.value for m in run(FakeClient(key_source="ui")).sidebar.markdown)
+    without = "\n".join(m.value for m in run(FakeClient()).sidebar.markdown)
+    assert ":green-badge[" in with_key and "Key active" in with_key
+    assert ":orange-badge[" in without and "No key yet" in without
+
+
+def test_the_header_has_the_tagline() -> None:
+    assert "checked against your files" in texts(run(FakeClient()))
+
+
+def test_documents_show_status_badges() -> None:
+    body = texts(run(FakeClient()))
+    assert ":green-badge[:material/check_circle: Ready]" in body
+    assert ":orange-badge[Summary not made yet]" in body
+
+
+def test_file_icons_by_type() -> None:
+    from app.ui.streamlit_app import file_icon
+
+    assert file_icon("a.PDF") == ":material/picture_as_pdf:"
+    assert file_icon("b.docx") == ":material/description:"
+    assert file_icon("c.txt") == file_icon("d.md") == ":material/article:"
+    assert file_icon("noext") == ":material/draft:"
+
+
+def test_answer_card_has_kind_confidence_and_source_chips() -> None:
+    at = run(FakeClient(key_source="ui"))
+    at.chat_input[0].set_value("What does E-47 mean?").run()
+    body = texts(at)
+    assert ":green-badge[:material/verified: Verified answer]" in body
+    assert ":violet-badge[Confidence: medium]" in body
+    assert ":gray-badge[:material/description: manual.docx, § Troubleshooting]" in body
+    assert ":gray-badge[Search]" in body  # the steps as small badges
+
+
+def test_a_deleted_source_chip_says_document_deleted() -> None:
+    from app.ui.streamlit_app import source_chips
+
+    chips = source_chips([{"file_name": "gone.pdf", "locator": "[gone.pdf, p.2]", "quote": "",
+                           "deleted": True}])  # fmt: skip
+    assert chips == [":red-badge[:material/link_off: gone.pdf, p.2 · document deleted]"]
+
+
+def test_injected_text_in_a_source_is_escaped() -> None:
+    reply = {**VERIFIED, "citations": [{"document_id": "d1", "file_name": "m.md",
+             "locator": "[x] :red-badge[fake]", "quote": "q"}]}  # fmt: skip
+    at = run(FakeClient(key_source="ui", events=[("answer", reply)]))
+    at.chat_input[0].set_value("q").run()
+    body = texts(at)
+    assert ":red-badge[fake" not in body and "red\\-badge\\[fake" in body  # plain() escapes
