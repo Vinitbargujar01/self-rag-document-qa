@@ -42,6 +42,7 @@ KIND_LABELS = {
     "partial": "Partly verified answer",
     "not_found": "Not found in the documents",
 }
+STYLE_PATH = Path(__file__).resolve().parent / "style.css"
 _MD_SPECIAL = re.compile(r"([\\`*_{}\[\]()#+\-!|<>~=$])")  # $ would start math
 _LIST_START = re.compile(r"^(\s*\d+)\.", re.MULTILINE)  # "1." would start a numbered list
 
@@ -49,6 +50,30 @@ _LIST_START = re.compile(r"^(\s*\d+)\.", re.MULTILINE)  # "1." would start a num
 def plain(text: str | None) -> str:
     """Text shown literally by st.markdown: every markdown character is escaped (rule 19)."""
     return _LIST_START.sub(r"\1\\.", _MD_SPECIAL.sub(r"\\\1", text or ""))
+
+
+COLORS = {"green", "orange", "red", "blue", "violet", "gray", "primary"}
+
+
+def badge(text: str | None, color: str, icon: str | None = None, limit: int = 48) -> str:
+    """A colored badge as a markdown directive (what st.badge builds). The label is cut to
+    `limit` characters and escaped with plain() (rule 19), so it can't close the badge or
+    open a link, image or second badge."""
+    if color not in COLORS:
+        raise ValueError(f"unknown badge color {color!r}")
+    text = text or ""
+    short = text if len(text) <= limit else text[:limit] + "…"
+    return f":{color}-badge[{icon + ' ' if icon else ''}{plain(short)}]"
+
+
+def badge_row(*badges: str) -> None:
+    st.markdown(" ".join(badges))
+
+
+def inject_style() -> None:
+    """The Clean Pro stylesheet (D-070). The only unsafe HTML in the UI: static file content,
+    never document, model or server text."""
+    st.markdown(f"<style>{STYLE_PATH.read_text('utf-8')}</style>", unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------------------- the client
@@ -99,15 +124,24 @@ def hint(err: ApiError) -> str:
 # ---------------------------------------------------------------------- sidebar
 
 
+TAGLINE = "Every answer is checked against your files before you see it, with sources."
+
+
 def key_panel(client, key: dict):
+    st.sidebar.markdown("**:material/auto_awesome: Self-RAG**")
     st.sidebar.header("API key")
     source, kid = key.get("source"), key.get("key_id")
+    st.sidebar.markdown(
+        badge("Key active", "green", ":material/key:")
+        if source in ("ui", "env")
+        else badge("No key yet", "orange", ":material/key_off:")
+    )
     if source == "ui":
         st.sidebar.markdown(f"Using your key (id `{kid}`).")
     elif source == "env":
         st.sidebar.markdown(f"Using the key from .env (id `{kid}`).")
     else:
-        st.sidebar.warning("No API key yet. Add one to ask questions.")
+        st.sidebar.caption("No API key yet. Add one to ask questions.")
     with st.sidebar.form("key_form", clear_on_submit=True):
         st.text_input(
             "Gemini API key", type="password", key="api_key_input",
@@ -206,6 +240,29 @@ def summary_label(doc: dict) -> str:
     return f"summary {status}"
 
 
+FILE_ICONS = {".pdf": ":material/picture_as_pdf:", ".docx": ":material/description:",
+              ".txt": ":material/article:", ".md": ":material/article:"}  # fmt: skip
+STATUS_BADGES = {
+    "ready": ("green", ":material/check_circle:"),
+    "failed": ("red", ":material/error:"),
+}
+SUMMARY_COLORS = {"done": "green", "skipped": "orange", "failed": "red"}
+
+
+def file_icon(file_name: str) -> str:
+    return FILE_ICONS.get(Path(file_name).suffix.lower(), ":material/draft:")
+
+
+def doc_badges(doc: dict) -> list[str]:
+    """Status and summary as colored badges (Clean Pro, D-070)."""
+    status = doc.get("status") or ""
+    color, icon = STATUS_BADGES.get(status, ("blue", ":material/hourglass_top:"))
+    summary = summary_label(doc)
+    return [badge(status.capitalize(), color, icon),
+            badge(summary[:1].upper() + summary[1:],
+                  SUMMARY_COLORS.get(doc.get("summary_status") or "", "gray"))]  # fmt: skip
+
+
 def report_lines(report: dict) -> list[str]:
     """A document's report as short plain lines (not raw JSON)."""
     lines = [f"Status: {report.get('status')}", f"Parts: {report.get('chunks')}"]
@@ -260,7 +317,8 @@ def documents_tab(client, collection: dict, has_key: bool) -> None:
     for doc in docs:
         parts = f"{doc['chunks']} part" + ("" if doc["chunks"] == 1 else "s")
         title = f"{doc['file_name']} — {doc['status']}, {parts}, {summary_label(doc)}"
-        with st.expander(plain(title)):
+        with st.expander(plain(title), icon=file_icon(doc["file_name"])):
+            badge_row(*doc_badges(doc))
             if doc.get("error"):
                 st.error(plain(doc["error"]))
             report = client.report(doc["id"])
@@ -296,33 +354,72 @@ def documents_tab(client, collection: dict, has_key: bool) -> None:
 # ---------------------------------------------------------------------- chat
 
 
+KIND_BADGES = {
+    "verified": ("green", ":material/verified:"),
+    "partial": ("orange", ":material/rule:"),
+    "not_found": ("gray", ":material/search_off:"),
+}
+STEP_SHORT = {
+    "condense": "Follow-up", "analyze_query": "Read", "chat_answer": "Document list",
+    "split_comparison": "Split", "retrieve": "Search", "is_relevant": "Relevance",
+    "generate_from_context": "Write", "is_sup": "Support check", "revise_answer": "Revise",
+    "is_use": "Usefulness", "rewrite_question": "Reword", "fallback": "Keep supported",
+}  # fmt: skip
+
+
+def _place(locator: str | None) -> str:
+    """'[manual.docx, § Troubleshooting]' -> 'manual.docx, § Troubleshooting'."""
+    text = (locator or "").strip()
+    return text[1:-1] if text.startswith("[") and text.endswith("]") else text
+
+
+def source_chips(citations: list[dict]) -> list[str]:
+    """One badge per source; a deleted document's source says so (rule 19: escaped)."""
+    chips = []
+    for c in citations:
+        place = _place(c.get("locator")) or c.get("file_name") or ""
+        if c.get("deleted"):
+            chips.append(badge(f"{place} · document deleted", "red", ":material/link_off:", 64))
+        else:
+            chips.append(badge(place, "gray", ":material/description:", 64))
+    return chips
+
+
 def show_answer(reply: dict) -> None:
+    """The answer card (Clean Pro, D-070): kind and confidence badges, the answer, source
+    chips with their quotes, the steps, then the full reflection trace."""
     kind = reply.get("answer_kind")
     label = KIND_LABELS.get(kind, "Answer from the document list")
+    color, icon = KIND_BADGES.get(kind, ("blue", ":material/list:"))
     confidence = reply.get("confidence")
-    st.markdown(f"**{label}**" + (f" · confidence: {confidence}" if confidence else ""))
-    st.markdown(plain(reply.get("answer") or reply.get("content")))
-    citations = reply.get("citations") or []
-    if citations:
-        st.caption("Sources")
-        for c in citations:
-            if c.get("deleted"):
-                st.markdown(plain(f"{c['locator']} — document deleted"))
-            else:
-                st.markdown(plain(f'{c["locator"]} — "{c["quote"]}"'))
-    trace = reply.get("trace") or []
-    slowed = [e for e in trace if (e.get("waited_s") or 0) > 0]
-    for e in slowed:
-        st.info(f"A rate limit slowed '{STEP_LABELS.get(e['node'], e['node'])}' by "
-                f"{e['waited_s']:.1f} s.")  # fmt: skip
-    if trace:
-        with st.expander("Reflection trace"):
-            st.dataframe(
-                [{"step": e["node"], "decision": e.get("decision"), "reason": e.get("reason"),
-                  "ms": round(e.get("duration_ms") or 0), "tokens": e.get("tokens"),
-                  "cached": e.get("cached"), "waited s": e.get("waited_s")} for e in trace],
-                hide_index=True,
-            )  # fmt: skip
+    with st.container(border=True):
+        badges = [badge(label, color, icon)]
+        if confidence:
+            badges.append(badge(f"Confidence: {confidence}", "violet"))
+        badge_row(*badges)
+        st.markdown(plain(reply.get("answer") or reply.get("content")))
+        citations = reply.get("citations") or []
+        if citations:
+            st.caption("Sources")
+            badge_row(*source_chips(citations))
+            for c in citations:
+                if not c.get("deleted") and c.get("quote"):
+                    st.caption(plain(f'{c["locator"]} — "{c["quote"]}"'))
+        trace = reply.get("trace") or []
+        if trace:
+            badge_row(*[badge(STEP_SHORT.get(e["node"], e["node"]), "gray") for e in trace])
+        for e in [e for e in trace if (e.get("waited_s") or 0) > 0]:
+            st.info(f"A rate limit slowed '{STEP_LABELS.get(e['node'], e['node'])}' by "
+                    f"{e['waited_s']:.1f} s.")  # fmt: skip
+        if trace:
+            with st.expander("Reflection trace", icon=":material/account_tree:"):
+                st.dataframe(
+                    [{"step": e["node"], "decision": e.get("decision"),
+                      "reason": e.get("reason"), "ms": round(e.get("duration_ms") or 0),
+                      "tokens": e.get("tokens"), "cached": e.get("cached"),
+                      "waited s": e.get("waited_s")} for e in trace],
+                    hide_index=True,
+                )  # fmt: skip
 
 
 def chat_tab(client, collection: dict, has_key: bool) -> None:
@@ -398,7 +495,9 @@ def chat_tab(client, collection: dict, has_key: bool) -> None:
 
 def main() -> None:
     st.set_page_config(page_title="Self-RAG documents", layout="wide")
+    inject_style()
     st.title("Ask your documents")
+    st.markdown(f":primary[{TAGLINE}]")
     client = get_client()
     if client is None:
         st.error("The app server has not started yet (no token in the app folder).")
@@ -418,6 +517,16 @@ def main() -> None:
         st.error(hint(err))
 
 
+def stats_row(docs: list[dict]) -> None:
+    """Three cards above the tabs: documents, searchable parts, documents ready."""
+    values = [("Documents", len(docs), ":material/description:"),
+              ("Searchable parts", sum(d.get("chunks") or 0 for d in docs), ":material/segment:"),
+              ("Ready", sum(d.get("status") == "ready" for d in docs),
+               ":material/check_circle:")]  # fmt: skip
+    for column, (label, value, icon) in zip(st.columns(3), values, strict=True):
+        column.metric(label, value, border=True, icon=icon)
+
+
 def page(client) -> None:
     usage_slot = key_panel(client, client.key_status())
     key = client.key_status()
@@ -425,11 +534,20 @@ def page(client) -> None:
     collection = collection_picker(client)
     if collection is None:
         st.markdown("**Getting started**")
-        st.markdown("1. Add your API key (sidebar)\n2. Choose or create a collection (sidebar)\n"
-                    "3. Upload documents\n4. Ask questions")  # fmt: skip
+        steps = [
+            (":material/key:", "Add your API key", "In the sidebar; kept in memory only."),
+            (":material/create_new_folder:", "Choose or create a collection", "In the sidebar."),
+            (":material/upload_file:", "Upload documents", "PDF, Word, text or Markdown."),
+            (":material/forum:", "Ask questions", "Answers come with their sources."),
+        ]
+        for column, (icon, title, text) in zip(st.columns(len(steps)), steps, strict=True):
+            with column.container(border=True):
+                st.markdown(f"{icon} **{title}**")
+                st.caption(text)
         st.info("Create a collection in the sidebar to begin.")
     else:
-        documents, chat = st.tabs(["Documents", "Chat"])
+        stats_row(client.documents(collection["id"]))
+        documents, chat = st.tabs([":material/folder_open: Documents", ":material/forum: Chat"])
         with documents:
             documents_tab(client, collection, has_key)
         with chat:
