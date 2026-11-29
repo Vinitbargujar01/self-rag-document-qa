@@ -204,3 +204,13 @@ def test_provider_error_from_plain_message() -> None:
     )
     assert provider_error(ValueError("no status here")) == "ValueError: no status here"
     assert len(provider_error(Exception("503 " + "x" * 1000))) == 300
+
+
+def test_a_different_retrieved_passage_is_never_served_from_the_cache(settings) -> None:
+    """Pre-Phase-7 review (A4): the cache replays only an identical prompt, so the same
+    question over other passages (another collection, owner or document) is a new call."""
+    backend = ScriptedBackend()
+    c = client(settings, backend)
+    for passage in ("<document>alpha</document>", "<document>beta</document>"):
+        c.structured("summarizer", Answer, [("human", f"Q? {passage}")], "v1")
+    assert backend.calls == 2
