@@ -160,3 +160,19 @@ Cap 40 generation requests + 2 model listings; **11 sent, 0 failures**.
    check none were. Why, and why did the live check need a new question?
 3. A web page open in your browser sends a request to `127.0.0.1:8765/settings/api-key`.
    Name the two guards that stop it and what each one checks.
+
+### Checkpoint answers (written by Claude Code at the owner's request, 2026-11-29)
+1. One question makes several model calls in a row (condense, analyze, relevance, generate,
+   support, usefulness). A key change in the middle would split it across two keys: some
+   calls counted on key A, the rest on key B, so neither counter nor the per-question limit
+   would show the true cost, and the trace could not say which key answered. If key B were
+   bad, the question would fail halfway. The 409 hold keeps one question on exactly one key.
+2. The LLM cache stores each model answer by model and prompt, shared by all keys. E-47 had
+   been asked before (Phase 5 and the 6.1 live check), so the same prompts were answered from
+   the cache and nothing was sent. Asking E-47 again would cost 0 requests and prove nothing
+   about the new key; a new question forces real calls on that key.
+3. (a) The token: every request must carry `X-SelfRAG-Token` with this run's token from
+   `appdata/.token`. The page does not know it, and a custom header makes the browser ask
+   first (preflight), which the API never allows from another site; a request without it gets
+   403. (b) The Host check: the request must be addressed to `127.0.0.1` or `localhost`; a
+   page using its own domain that points at your machine (DNS rebinding) gets 400.
