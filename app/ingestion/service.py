@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import threading
 import uuid
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -26,6 +27,7 @@ from app.ingestion.embed import Embedder
 from app.ingestion.parse import parse_with_timeout
 from app.ingestion.summarize import DEFAULT_BATCH_TOKENS, plan_batches, summarize_document
 from app.ingestion.validate import UploadRejectedError, validate_upload
+from app.keys import redact
 from app.llm import PACIFIC, BudgetExceededError, LLMClient, ProviderUnavailableError
 from app.storage.db import Database, dumps, now
 from app.storage.files import FileStore
@@ -66,8 +68,11 @@ class IngestionService:
         llm: LLMClient | None,
         after_step: Callable[[str, str], None] | None = None,
         clock: Callable[[], float] = now,
+        auto_summarize: bool = True,
     ) -> None:
         self.s = settings
+        # D-066: False in the app, where a summary runs only when the owner asks for it
+        self.auto_summarize = auto_summarize
         self.db = db
         self.vectors = vectors
         self.files = files
@@ -82,6 +87,14 @@ class IngestionService:
         self.after_step = after_step  # test hook: called with (document_id, step)
         self._now = clock  # wall-clock seconds; injectable for tests
         self._runner: ThreadPoolExecutor | None = None
+        # D-066: a job, a summary and a delete of one document never overlap (the API can
+        # send a delete while the job runs; it then waits, and leaves nothing behind)
+        self._doc_locks: dict[str, threading.RLock] = {}
+        self._doc_locks_guard = threading.Lock()
+
+    def _doc_lock(self, document_id: str) -> threading.RLock:
+        with self._doc_locks_guard:
+            return self._doc_locks.setdefault(document_id, threading.RLock())
 
     # ------------------------------------------------------------------ collections
     def _settings_snapshot(self) -> dict:
@@ -104,6 +117,15 @@ class IngestionService:
                 (cid, owner_id, name, *snap.values(), now()),
             )
         return cid
+
+    def list_collections(self, owner_id: str) -> list[dict]:
+        """This owner's collections, oldest first (Phase 6)."""
+        rows = self.db.query(
+            "SELECT id, name, created_at, needs_reindex FROM collections WHERE owner_id = ?"
+            " ORDER BY created_at, rowid",
+            (owner_id,),
+        )
+        return [dict(r) for r in rows]
 
     def get_or_create_collection(self, owner_id: str, name: str) -> str:
         row = self.db.one(
@@ -221,6 +243,10 @@ class IngestionService:
 
     def run_job(self, document_id: str) -> str:
         """Run (or resume) one document's job. Returns the document status."""
+        with self._doc_lock(document_id):
+            return self._run_job(document_id)
+
+    def _run_job(self, document_id: str) -> str:
         doc = self.db.one("SELECT * FROM documents WHERE id = ?", (document_id,))
         job = self.db.one("SELECT * FROM jobs WHERE document_id = ?", (document_id,))
         if doc is None or job is None:
@@ -261,7 +287,7 @@ class IngestionService:
             report["chunks"] = len(chunks)
         except Exception as exc:
             log.exception("job for document %s failed at step after '%s'", document_id, step)
-            message = f"{type(exc).__name__}: {exc}"[:500]
+            message = redact(f"{type(exc).__name__}: {exc}")[:500]
             self._set_job(document_id, status="failed", error=message)
             self._set_doc(document_id, status="failed", error=message)
             return "failed"
@@ -269,6 +295,16 @@ class IngestionService:
         self._set_job(document_id, status="done")
         if STEPS.index(step) >= STEPS.index("summarized"):
             self._set_doc(document_id, status="ready", parse_report=dumps(report))
+            return "ready"
+        if not self.auto_summarize:  # D-066: nothing is sent; the Summarize button asks
+            self._set_doc(
+                document_id,
+                status="ready",
+                parse_report=dumps(report),
+                summary_status="skipped",  # the documents CHECK allows no new status
+                summary_error="not requested",
+                summary_next_at=None,
+            )
             return "ready"
         self._set_doc(
             document_id,
@@ -285,13 +321,24 @@ class IngestionService:
         batches = len(plan_batches(chunks, self.s.max_summary_map_calls, DEFAULT_BATCH_TOKENS))
         return batches + (1 if batches > 1 else 0)
 
+    def summary_estimate(self, owner_id: str, document_id: str) -> int:
+        """Requests one summary attempt of this document sends at most (retries not counted)."""
+        self._document(owner_id, document_id)
+        return self._summary_estimate(self._load_chunks(document_id))
+
     def _budget_allows(self, estimate: int) -> bool:
         assert self.llm is not None
         model = self.llm.model_for("summarizer")
-        remaining = self.llm.daily_budget(model) - self.llm.usage.requests_today(model)
+        remaining = self.llm.daily_budget(model) - self.llm.requests_today(model)  # this key
         return remaining - estimate >= self.s.summary_budget_reserve
 
     def summarize_now(
+        self, document_id: str, title: str | None = None, chunks: list[Chunk] | None = None
+    ) -> str:
+        with self._doc_lock(document_id):
+            return self._summarize_now(document_id, title, chunks)
+
+    def _summarize_now(
         self, document_id: str, title: str | None = None, chunks: list[Chunk] | None = None
     ) -> str:
         """Try one document's summary now. Never raises; returns the new summary status.
@@ -559,7 +606,14 @@ class IngestionService:
 
     # ----------------------------------------------------------------------- delete
     def delete_document(self, owner_id: str, document_id: str) -> None:
-        """Remove the file, chunks, vectors, keyword rows, summary and job (rule 21)."""
+        """Remove the file, chunks, vectors, keyword rows, summary and job (rule 21). Waits for
+        a running job or summary of this document to finish first."""
+        with self._doc_lock(document_id):
+            self._delete_document(owner_id, document_id)
+        with self._doc_locks_guard:
+            self._doc_locks.pop(document_id, None)
+
+    def _delete_document(self, owner_id: str, document_id: str) -> None:
         doc = self._document(owner_id, document_id)
         cid = doc["collection_id"]
         self.vectors.delete_document(owner_id, cid, document_id)
@@ -593,7 +647,7 @@ class IngestionService:
 
 
 def _short(exc: Exception) -> str:
-    return f"{type(exc).__name__}: {exc}"[:500]
+    return redact(f"{type(exc).__name__}: {exc}")[:500]
 
 
 def _is_wait(error: str | None) -> bool:
@@ -611,7 +665,9 @@ def next_pacific_midnight(ts: float) -> float:
     return midnight.timestamp() + 60
 
 
-def build_service(settings: Settings, with_llm: bool = True) -> IngestionService:
+def build_service(
+    settings: Settings, with_llm: bool = True, auto_summarize: bool = True, llm=None
+) -> IngestionService:
     """The real wiring: SQLite + Chroma + files under settings.storage_dir, BGE, Gemini."""
     from app.ingestion.chunk import get_tokenizer
     from app.ingestion.embed import BgeEmbedder
@@ -626,5 +682,6 @@ def build_service(settings: Settings, with_llm: bool = True) -> IngestionService
         FileStore(root / "files"),
         BgeEmbedder(settings.embedding_model),
         get_tokenizer(settings.embedding_model),
-        get_llm_client() if with_llm else None,
+        (llm or get_llm_client()) if with_llm else None,
+        auto_summarize=auto_summarize,
     )

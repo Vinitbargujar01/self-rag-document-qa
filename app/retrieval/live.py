@@ -1,0 +1,92 @@
+"""Retrievers over live storage for the running app (Phase 6, D-066).
+
+The stage runners search a fixed snapshot (`naive.py`, `keyword.py`); the app must see a
+document as soon as its job indexes it, and never one that was deleted. These classes load
+the collection's chunk records on every search, through a read-only connection to the app's
+database, with the snapshot retrievers' owner and collection checks (rule 20). A hit whose
+record is not visible yet (its document is being indexed at that moment) is skipped.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Sequence
+from contextlib import closing
+from pathlib import Path
+
+from app.ingestion.embed import Embedder
+from app.retrieval.keyword import keyword_search
+from app.retrieval.naive import ChunkRecord, ScopeError, load_chunks
+from app.storage.vectors import VectorStore
+
+
+def read_connection(db_path: Path) -> sqlite3.Connection:
+    con = sqlite3.connect(f"{Path(db_path).resolve().as_uri()}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+class LiveVectorRetriever:
+    def __init__(self, db_path: Path, vectors: VectorStore, embedder: Embedder) -> None:
+        self.db_path, self.vectors, self.embedder = Path(db_path), vectors, embedder
+
+    def search(self, owner_id, collection_id, query, k, doc_ids=None):
+        if doc_ids is not None and not doc_ids:
+            return []
+        with closing(read_connection(self.db_path)) as con:
+            chunks = load_chunks(con, owner_id, collection_id)
+        hits = self.vectors.query(
+            owner_id, collection_id, self.embedder.embed_query(query), k, document_ids=doc_ids
+        )
+        return _records(hits, chunks, owner_id, collection_id)
+
+
+class LiveKeywordRetriever:
+    def __init__(self, db_path: Path) -> None:
+        self.db_path = Path(db_path)
+
+    def search(self, owner_id, collection_id, query, k, doc_ids=None):
+        if doc_ids is not None and not doc_ids:
+            return []
+        with closing(read_connection(self.db_path)) as con:
+            chunks = load_chunks(con, owner_id, collection_id)
+            hits = keyword_search(con, owner_id, collection_id, query, k, document_ids=doc_ids)
+        return _records(hits, chunks, owner_id, collection_id)
+
+
+def _records(hits, chunks, owner_id, collection_id) -> list[tuple[ChunkRecord, float]]:
+    """Hits with their records. A hit whose record is not visible yet (a job is indexing that
+    document right now) is skipped, not an error (review fix 7); scope is still checked."""
+    by_id = {c.chunk_id: c for c in chunks}
+    out = []
+    for chunk_id, score in hits:
+        record = by_id.get(chunk_id)
+        if record is None:
+            continue
+        if record.owner_id != owner_id or record.collection_id != collection_id:
+            raise ScopeError(f"chunk {chunk_id} is outside the requested scope")
+        out.append((record, score))
+    return out
+
+
+def chunk_lookup(db_path: Path):
+    """The chat service's ChunkLookup over live storage: only this owner's chunks."""
+
+    def lookup(owner_id: str, chunk_ids: Sequence[str]) -> dict[str, ChunkRecord]:
+        wanted = set(chunk_ids)
+        if not wanted:
+            return {}
+        with closing(read_connection(db_path)) as con:
+            rows = con.execute(
+                "SELECT DISTINCT collection_id FROM chunks WHERE owner_id = ? AND id IN"
+                f" ({','.join('?' * len(wanted))})",
+                (owner_id, *wanted),
+            ).fetchall()
+            out: dict[str, ChunkRecord] = {}
+            for row in rows:
+                for record in load_chunks(con, owner_id, row["collection_id"]):
+                    if record.chunk_id in wanted:
+                        out[record.chunk_id] = record
+        return out
+
+    return lookup

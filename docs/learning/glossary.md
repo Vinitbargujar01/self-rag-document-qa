@@ -106,3 +106,16 @@ One line per concept, added in the phase where it first appears.
 - **Conversation:** one chat thread inside a collection, with its turns stored in order; a collection can have several.
 - **History window:** the few most recent turns of a conversation that the condense step is allowed to see.
 - **Chat store:** the code that saves and reads conversations and their turns in SQLite, always filtered by owner.
+
+## Phase 6
+- **API endpoint:** one URL plus method (for example `GET /collections`) that the server answers.
+- **ASGI server (uvicorn):** the program that runs the FastAPI app and handles the network connections.
+- **SSE (server-sent events):** a response that stays open and sends named events as they happen, such as one trace step at a time.
+- **Raw-body upload:** the file's bytes sent as the whole request body, with no form encoding.
+- **SecretStr:** a pydantic string type that hides its value when printed or logged.
+- **Key id:** a short hash of an API key, used to name and count it without revealing the key.
+- **Drive-by request:** a request that another web page makes to your local server through your browser.
+- **Host header check:** refusing requests addressed to any host name except 127.0.0.1 or localhost.
+- **Streamlit rerun:** Streamlit runs the whole script again on every click; `session_state` keeps values across reruns.
+- **AppTest:** Streamlit's tool for running a UI script in tests without a browser.
+- **Contrast ratio:** how distinguishable text is from its background; 4.5:1 is the minimum for normal text.

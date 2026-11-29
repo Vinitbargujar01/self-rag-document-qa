@@ -199,3 +199,35 @@ def test_stored_summary_error_contains_googles_status_and_message(setup) -> None
     stored = service.parse_report(OWNER, doc)["summary_error"]
     assert "HTTP 429 RESOURCE_EXHAUSTED: Quota exceeded for requests per minute." in stored
     assert stored.startswith("RateLimitedError: gemini-3.5-flash-lite: HTTP 429")
+
+
+def test_auto_summarize_off_sends_nothing_and_leaves_the_document_searchable(
+    settings, tokenizer, fake_llm
+) -> None:
+    """D-066: in the app, uploads never spend requests; the summary waits for the button."""
+    svc = make_service(settings, tokenizer, fake_llm, auto_summarize=False)
+    cid = svc.create_collection(OWNER, "c")
+    doc = svc.upload(
+        OWNER, cid, "px114_maintenance_log.txt", corpus_bytes("px114_maintenance_log.txt")
+    )
+    assert svc.run_job(doc.document_id) == "ready"
+    row = svc.list_documents(OWNER, cid)[0]
+    assert row["status"] == "ready" and row["summary_status"] == "skipped"
+    assert svc.parse_report(OWNER, doc.document_id)["summary_error"] == "not requested"
+    assert fake_llm.requests_sent == 0 and fake_llm.backend.calls == []
+    assert svc.keyword_search(OWNER, cid, "PX-114")
+    assert svc.run_due_summaries() == {}  # never picked up automatically
+    assert fake_llm.requests_sent == 0
+
+
+def test_summarize_button_makes_the_summary(settings, tokenizer, fake_llm) -> None:
+    svc = make_service(settings, tokenizer, fake_llm, auto_summarize=False)
+    cid = svc.create_collection(OWNER, "c")
+    doc = svc.upload(
+        OWNER, cid, "px114_maintenance_log.txt", corpus_bytes("px114_maintenance_log.txt")
+    )
+    svc.run_job(doc.document_id)
+    assert svc.summary_estimate(OWNER, doc.document_id) == 1
+    assert svc.retry_summary(OWNER, doc.document_id) == "done"
+    assert svc.summary(OWNER, doc.document_id)
+    assert fake_llm.requests_sent == 1

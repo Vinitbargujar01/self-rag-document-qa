@@ -200,3 +200,45 @@ def test_citations_come_from_verified_statements_by_chunk_id() -> None:
     assert citations_from({**state, "answer_kind": "not_found"}, "u1",
                           lookup_from_records([CHUNK])) == []  # fmt: skip
     assert citations_from(state, "u2", lookup_from_records([CHUNK])) == []  # owner filter
+
+
+# ------------------------------------------------------------------ Phase 6: streaming
+
+
+def test_ask_stream_sends_each_trace_entry_before_the_reply(make) -> None:
+    service, store, _, _ = make(Script([GOOD]))
+    conv = service.start("u1", "c1", "q")
+    events = list(service.ask_stream("u1", conv, "What does warning W-12 mean?"))
+    kinds = [kind for kind, _ in events]
+    assert kinds[-1] == "reply" and set(kinds[:-1]) == {"trace"}
+    reply = events[-1][1]
+    assert [e for kind, e in events[:-1]] == reply.trace  # the same entries, in order
+    assert [e["node"] for _, e in events[:-1]][:1] == ["analyze_query"]
+    assert reply.answer_kind == "verified"
+    assert len(store.turns("u1", conv)) == 2
+
+
+def test_the_reply_comes_only_after_the_exchange_is_stored(make) -> None:
+    service, store, _, _ = make(Script([GOOD]))
+    conv = service.start("u1", "c1", "q")
+    for kind, _ in service.ask_stream("u1", conv, "What does warning W-12 mean?"):
+        if kind == "trace":
+            assert store.turns("u1", conv) == []
+        else:
+            assert len(store.turns("u1", conv)) == 2
+
+
+def test_an_error_in_the_graph_stores_nothing_and_is_raised(make) -> None:
+    class Boom(Script):
+        def __call__(self, schema, messages):
+            if schema is GeneratedAnswer:
+                raise ValueError("generator broke")
+            return super().__call__(schema, messages)
+
+    service, store, _, _ = make(Boom([GOOD]))
+    conv = service.start("u1", "c1", "q")
+    seen = []
+    with pytest.raises(ValueError, match="generator broke"):
+        for kind, _ in service.ask_stream("u1", conv, "What does warning W-12 mean?"):
+            seen.append(kind)
+    assert "reply" not in seen and store.turns("u1", conv) == []

@@ -52,7 +52,7 @@ def main() -> None:
     parser.add_argument("--attempts", action="store_true", help="print the attempt log")
     args = parser.parse_args()
     s = get_settings()
-    path = s.storage_dir / "llm.sqlite"
+    path = s.usage_db_path  # D-066: the counter stays in storage/ when the app data moves
     if not path.exists():
         print("no usage recorded yet")
         return
@@ -74,6 +74,14 @@ def main() -> None:
         print(f"{day:10} {model:24} {req:>8} {budget:>6} {inp:>8} {out:>8} {hits:>10}")
     if not rows:
         print("(no requests today)")
+    keyed = store.key_usage_rows(None if args.all else store.today())
+    if keyed:  # D-066: keys entered in the app's key panel, by key id (never the key)
+        print(f"\nkeys entered in the app\n{'day (PT)':10} {'key id':16} {'model':24} "
+              f"{'requests':>8} {'budget':>6}")  # fmt: skip
+        for day, kid, model, req, _inp, _out in keyed:
+            limits = s.model_limits.get(model)
+            budget = int(limits[2] * s.daily_budget_fraction) if limits else "-"
+            print(f"{day:10} {kid:16} {model:24} {req:>8} {budget:>6}")
 
 
 if __name__ == "__main__":

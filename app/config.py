@@ -167,6 +167,9 @@ class Settings(BaseModel):
 
     # --- paths ---
     storage_dir: Path = PROJECT_ROOT / "storage"
+    # D-066: the daily request counter and the LLM cache stay here when the app's data
+    # (storage_dir) moves to /appdata, so one counter covers every run.
+    usage_db_path: Path = PROJECT_ROOT / "storage" / "llm.sqlite"
     corpus_dir: Path = PROJECT_ROOT / "eval" / "corpus"
     golden_path: Path = PROJECT_ROOT / "eval" / "golden.jsonl"
 

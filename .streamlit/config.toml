@@ -1,0 +1,22 @@
+# Phase 6 (D-066, D-067). The UI listens only on this machine and sends no usage statistics.
+# Theme colors from the ui-ux-pro-max design pass ("Minimalism & Swiss Style": neutral slate,
+# link blue), checked for WCAG 4.5:1 contrast in tests/unit/test_ui_theme.py. The built-in
+# sans-serif font is used; no web font is loaded.
+
+[server]
+address = "127.0.0.1"
+headless = true
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
+
+[theme]
+base = "light"
+primaryColor = "#2563EB"
+backgroundColor = "#F8FAFC"
+secondaryBackgroundColor = "#EAEFF3"
+textColor = "#1E293B"
+font = "sans serif"
