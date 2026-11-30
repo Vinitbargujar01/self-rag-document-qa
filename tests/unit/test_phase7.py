@@ -455,3 +455,61 @@ def test_report_prints_waits_and_held_back_counts_per_type() -> None:  # finding
     text = "\n".join(report_lines({"selfrag_full": s}))
     assert "rate-limit wait" in text and "2.0" in text  # total waited_s
     assert "held-back" in text and "answerable 1/1" in text
+
+
+# ------------------------------------------- judge-3 for traps (D-071)
+
+from eval.phase7 import reset_trap_verdicts  # noqa: E402
+
+TQ = GOLDEN[0].model_copy(update={"id": "TQ", "type": "trap", "history": []})
+
+
+def judged_rows(tmp_path, name="judged.jsonl"):
+    return read_rows(tmp_path / "selfrag_full" / name)
+
+
+def test_judge_uses_judge_3_for_traps_and_judge_1_for_the_rest(answer_llm, tmp_path) -> None:
+    answers(answer_llm, tmp_path, [Q1, TQ])
+    llm, backend = answer_llm(FakeAnswerBackend(), llm_cache_enabled=False)
+    run_arm_judge([Q1, TQ], arm=ARMS["selfrag_full"], llm=llm, results_dir=tmp_path,
+                  max_requests=10)  # fmt: skip
+    versions = {r["id"]: r["prompt_version"] for r in judged_rows(tmp_path)}
+    assert versions == {"Q1": "judge-1", "TQ": "judge-3"}
+
+
+def test_reset_moves_only_judge_1_trap_rows_aside_and_is_repeatable(tmp_path) -> None:
+    folder = tmp_path / "selfrag_full"
+    folder.mkdir()
+    rows = [
+        {"id": "Q1", "type": "answerable", "prompt_version": "judge-1", "verdict": "correct"},
+        {"id": "TQ", "type": "trap", "prompt_version": "judge-1", "verdict": "correct"},
+        {"id": "T9", "type": "trap", "prompt_version": "judge-3", "verdict": "partial"},
+    ]
+    import json
+
+    (folder / "judged.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert reset_trap_verdicts(tmp_path, ARMS["selfrag_full"]) == ["TQ"]
+    assert [r["id"] for r in judged_rows(tmp_path)] == ["Q1", "T9"]
+    assert [r["id"] for r in judged_rows(tmp_path, "judged_judge1_traps.jsonl")] == ["TQ"]
+    assert reset_trap_verdicts(tmp_path, ARMS["selfrag_full"]) == []  # nothing left to move
+    assert [r["id"] for r in judged_rows(tmp_path, "judged_judge1_traps.jsonl")] == ["TQ"]
+
+
+def test_after_a_reset_only_the_traps_are_judged_again(answer_llm, tmp_path) -> None:
+    answers(answer_llm, tmp_path, [Q1, TQ])
+    llm, backend = answer_llm(FakeAnswerBackend(), llm_cache_enabled=False)
+    arm = ARMS["selfrag_full"]
+    run_arm_judge([Q1, TQ], arm=arm, llm=llm, results_dir=tmp_path, max_requests=10)
+    path = tmp_path / "selfrag_full" / "judged.jsonl"  # make the trap row look like old data
+    path.write_text(path.read_text().replace('"judge-3"', '"judge-1"'))
+    assert reset_trap_verdicts(tmp_path, arm) == ["TQ"]
+    llm2, backend2 = answer_llm(FakeAnswerBackend(), llm_cache_enabled=False)
+    report = run_arm_judge([Q1, TQ], arm=arm, llm=llm2, results_dir=tmp_path, max_requests=10)
+    assert report.done == ["TQ"] and report.already_done == ["Q1"]
+    assert len(backend2.calls) == 1
+
+
+def test_the_cli_has_a_reset_traps_stage() -> None:
+    from scripts.run_phase7 import STAGES
+
+    assert "reset-traps" in STAGES

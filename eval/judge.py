@@ -9,7 +9,14 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.llm import Messages
-from app.prompts import JUDGE2_SYSTEM, JUDGE2_USER, JUDGE_SYSTEM, JUDGE_USER
+from app.prompts import (
+    JUDGE2_SYSTEM,
+    JUDGE2_USER,
+    JUDGE3_SYSTEM,
+    JUDGE3_USER,
+    JUDGE_SYSTEM,
+    JUDGE_USER,
+)
 from eval.schema import GoldenQuestion
 
 
@@ -57,3 +64,17 @@ def judge2_messages(question: GoldenQuestion, answer: str) -> Messages:
         answer=answer,
     )
     return [("system", JUDGE2_SYSTEM), ("human", human)]
+
+
+def judge3_messages(question: GoldenQuestion, answer: str) -> Messages:
+    """judge-3 (Phase 7, D-071): judge-2's inputs; a trap's premise counts as rejected only
+    when the answer says so (the T07 fix). Used for trap questions only."""
+    human = JUDGE3_USER.format(
+        question_type=question.type,
+        question=question.question,
+        expected_answer=question.expected_answer,
+        expected_behavior=question.expected_behavior or "none",
+        rubric=format_rubric(question),
+        answer=answer,
+    )
+    return [("system", JUDGE3_SYSTEM), ("human", human)]

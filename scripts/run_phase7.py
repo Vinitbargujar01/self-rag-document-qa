@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from eval.phase7 import ARMS, RESULTS  # noqa: E402
 
-STAGES = ("answers", "judge", "retrieval")
+STAGES = ("answers", "judge", "retrieval", "reset-traps")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -41,6 +41,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:  # noqa: C901 - one linear setup
     args = build_parser().parse_args(argv)
+    if args.stage == "reset-traps":  # D-071: 0 requests, local files only
+        from eval.phase7 import reset_trap_verdicts
+
+        ids = reset_trap_verdicts(RESULTS, ARMS[args.arm], dry_run=args.dry_run)
+        verb = "would move" if args.dry_run else "moved"
+        print(f"{args.arm}: {verb} {len(ids)} judge-1 trap verdicts aside: {', '.join(ids)}")
+        return 0
     from app.chat import lookup_from_records
     from app.config import get_settings
     from app.graph.build import build_graph

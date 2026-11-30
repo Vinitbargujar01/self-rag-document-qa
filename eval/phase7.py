@@ -122,6 +122,7 @@ def arm_deps(
 
 ANSWERS = "answers.jsonl"
 JUDGED = "judged.jsonl"
+JUDGED_JUDGE1_TRAPS = "judged_judge1_traps.jsonl"
 RETRIEVAL = "retrieval.jsonl"
 FAILURES = "failures.jsonl"
 
@@ -251,15 +252,46 @@ def run_arm_judge(
     dry_run: bool = False,
     summary_snapshot: Callable[[], object] | None = None,
 ):
-    """judge-1 (the naive baseline's judge, D-038) on the arm's answers."""
+    """judge-1 (the naive baseline's judge, D-038) on the arm's answers; judge-3 for trap
+    questions (D-071)."""
+    from app.prompts import JUDGE3_VERSION, JUDGE_VERSION
     from eval.baseline_run import run_judge
+    from eval.judge import judge3_messages, judge_messages
+
+    def judge_for(q: GoldenQuestion):
+        return (judge3_messages, JUDGE3_VERSION) if q.type == "trap" else (
+            judge_messages, JUDGE_VERSION)  # fmt: skip
 
     results_dir = Path(results_dir)
     return run_judge(
         questions, llm=llm, results_dir=results_dir / arm.name, max_requests=max_requests,
         dry_run=dry_run, summary_snapshot=summary_snapshot, answers_file=ANSWERS,
         judged_file=JUDGED, failures_path=results_dir / FAILURES, stage=f"{arm.name} judge",
+        judge_for=judge_for,
     )  # fmt: skip
+
+
+def reset_trap_verdicts(results_dir: Path, arm: Arm, *, dry_run: bool = False) -> list[str]:
+    """0 requests (D-071): move the judge-1 verdicts of trap questions into
+    `judged_judge1_traps.jsonl` so the next judge stage re-judges them with judge-3. The old
+    rows are kept, never deleted. Returns the ids moved; a second call moves nothing."""
+    from eval.baseline_run import read_rows
+
+    folder = Path(results_dir) / arm.name
+    rows = read_rows(folder / JUDGED)
+    old = [r for r in rows if r["type"] == "trap" and r["prompt_version"] == "judge-1"]
+    if not old or dry_run:
+        return [r["id"] for r in old]
+    aside = folder / JUDGED_JUDGE1_TRAPS
+    kept = read_rows(aside)
+    have = {r["id"] for r in kept}
+    with aside.open("a") as fh:
+        for r in old:
+            if r["id"] not in have:
+                fh.write(json.dumps(r) + "\n")
+    keep = [r for r in rows if r not in old]
+    (folder / JUDGED).write_text("".join(json.dumps(r) + "\n" for r in keep))
+    return [r["id"] for r in old]
 
 
 def run_arm_retrieval(

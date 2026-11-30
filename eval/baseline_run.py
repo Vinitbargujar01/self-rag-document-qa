@@ -386,7 +386,10 @@ def run_judge(
     judged_file: str = JUDGED_FILE,
     failures_path: Path | None = None,
     stage: str = "judge",
+    judge_for: Callable[[GoldenQuestion], tuple[Callable[..., Messages], str]] | None = None,
 ) -> RunReport:
+    """`judge_for(question)` returns (message builder, prompt version); the default is judge-1
+    for every question (Phase 2). Phase 7 passes judge-3 for traps (D-071)."""
     _check_live(llm, max_requests, dry_run)
     results_dir = Path(results_dir)
     results_dir.mkdir(parents=True, exist_ok=True)
@@ -404,11 +407,12 @@ def run_judge(
             report.skipped.append(q.id)
             continue
         answer = answers[q.id]
-        messages = judge_messages(q, answer["answer"])
+        build, version = judge_for(q) if judge_for else (judge_messages, JUDGE_VERSION)
+        messages = build(q, answer["answer"])
 
-        def call(q=q, answer=answer, messages=messages) -> dict:
+        def call(q=q, answer=answer, messages=messages, version=version) -> dict:
             verdict, info = llm.structured(
-                "judge", JudgeVerdict, messages, JUDGE_VERSION, label="baseline judge"
+                "judge", JudgeVerdict, messages, version, label="baseline judge"
             )
             return {
                 "id": q.id,
@@ -422,10 +426,12 @@ def run_judge(
                 "judge_model": llm.model_for("judge"),
                 "cached": info.cached,
                 "latency_ms": None if info.cached else info.duration_ms,
-                "prompt_version": JUDGE_VERSION,
+                "prompt_version": version,
             }
 
-        jobs.append(_Job(q, messages, call))
+        jobs.append(
+            _Job(q, messages, call, needs=[CallSpec("judge", JudgeVerdict, messages, version)])
+        )
     return _run(
         stage,
         jobs,
