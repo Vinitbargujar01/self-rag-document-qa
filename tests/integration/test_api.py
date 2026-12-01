@@ -205,3 +205,33 @@ def test_a_document_filter_outside_the_collection_is_refused(api) -> None:
         f"/conversations/{conv['id']}/ask", json={"question": "q", "doc_ids": ["nope"]}
     )
     assert res.status_code == 422
+
+
+# ------------------------------------------- Phase 8 Task 7 (D-075): the upload limit, start-up
+
+
+def test_upload_at_the_limit_is_accepted_and_one_byte_over_is_refused(settings, tokenizer) -> None:
+    """Review Focus 4: exactly the limit passes the size check; one byte more is a 413."""
+    client, _, _ = build_client(settings.model_copy(update={"max_file_bytes": 4096}), tokenizer)
+    cid = collection(client)
+    at_limit = upload(client, cid, "at.txt", data=b"a" * 4096)
+    assert at_limit.status_code == 200 and at_limit.json()["status"] == "queued"
+    over = upload(client, cid, "over.txt", data=b"b" * 4097)
+    assert over.status_code == 413 and "4096" in over.json()["detail"]
+
+
+def test_start_up_without_local_models_exits_with_one_line(settings, monkeypatch, capsys) -> None:
+    import app.api.main as main
+
+    missing = settings.model_copy(update={"embedding_model": "selfrag-test/not-a-cached-model"})
+    monkeypatch.setattr(main, "get_settings", lambda: missing)
+
+    def touched(*args, **kwargs):
+        raise AssertionError("start-up touched storage before the model check")
+
+    monkeypatch.setattr(main, "check_app_storage", touched)
+    monkeypatch.setattr(main, "install_redaction", touched)
+    with pytest.raises(SystemExit) as info:
+        main.create_from_env()
+    assert str(info.value) == "Local models are missing. Run: uv run python scripts/fetch_models.py"
+    assert "Traceback" not in capsys.readouterr().err

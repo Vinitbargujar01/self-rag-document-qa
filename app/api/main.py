@@ -31,6 +31,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.chat import DocumentNotInCollectionError
 from app.config import PROJECT_ROOT, Settings, get_settings
+from app.ingestion.embed import ModelsMissingError, ensure_local_models
 from app.ingestion.service import CollectionNeedsReindexError, NotFoundError
 from app.ingestion.validate import UploadRejectedError
 from app.keys import KeyBusyError, KeyCheck, RedactingFilter, check_key, redact, remember
@@ -334,8 +335,12 @@ def install_redaction() -> None:
 def create_from_env() -> FastAPI:
     """uvicorn --factory entry point: real services from settings, a fresh token, and
     recovery of interrupted jobs. Sends no request (summaries only on request)."""
-    install_redaction()
     settings = get_settings()
+    try:  # a missing model is one plain line, not a stack trace from the first upload (D-075)
+        ensure_local_models(settings.embedding_model)
+    except ModelsMissingError as exc:
+        raise SystemExit(str(exc)) from None
+    install_redaction()
     check_app_storage(settings)
     services = build_app_services(settings)
     token = write_token(settings.storage_dir)

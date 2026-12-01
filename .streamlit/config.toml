@@ -6,6 +6,9 @@
 [server]
 address = "127.0.0.1"
 headless = true
+# Phase 8 (D-075): the upload box shows the limit the server enforces (max_file_bytes, 50 MB);
+# a test keeps the two equal.
+maxUploadSize = 50
 
 [browser]
 gatherUsageStats = false
