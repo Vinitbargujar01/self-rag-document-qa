@@ -229,3 +229,25 @@ def test_a_delete_of_an_unknown_document_removes_no_answers(settings, tokenizer)
                             citations=cited("no-such-doc")))  # fmt: skip
     assert client.delete("/documents/no-such-doc").status_code == 404
     assert len(client.get(f"/conversations/{conv}/messages").json()) == 2
+
+
+def test_an_answer_stored_while_the_delete_waits_is_removed_too(settings, tokenizer, monkeypatch):
+    """Final review, Important 1: the delete waits for the document's lock (a running summary);
+    a question that finishes in that wait still sees the document and stores its answer. The
+    chat cleanup runs again after the document is gone, so that answer does not survive."""
+    client, services, _ = build_client(settings, tokenizer)
+    cid, doc_id = ready_document(client)
+    store = services.chats.store
+    conv = store.create_conversation("local", cid, "chat")
+    real = services.ingestion.delete_document
+
+    def slow_delete(owner_id, document_id):
+        store.add_exchange("local", conv, Turn("user", "late question"),
+                           Turn("assistant", "late answer", answer_kind="verified",
+                                citations=cited(document_id)))  # fmt: skip
+        return real(owner_id, document_id)
+
+    monkeypatch.setattr(services.ingestion, "delete_document", slow_delete)
+    result = services.delete_document("local", doc_id)
+    assert result["answers_removed"] == 1
+    assert client.get(f"/conversations/{conv}/messages").json() == []

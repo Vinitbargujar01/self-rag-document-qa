@@ -104,7 +104,9 @@ class AppServices:
         # then the document itself. If the cleanup fails, the document is still there.
         self.ingestion.collection_of(owner_id, document_id)
         answers = self.chats.store.remove_answers_citing(owner_id, document_id)
-        self.ingestion.delete_document(owner_id, document_id)
+        self.ingestion.delete_document(owner_id, document_id)  # may wait for a running summary
+        # An answer that was stored during that wait still saw the document; remove it too.
+        answers += self.chats.store.remove_answers_citing(owner_id, document_id)
         try:
             cleared = self.llm.clear_cache()
         except CacheScopeError:

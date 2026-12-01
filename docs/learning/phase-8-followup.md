@@ -52,7 +52,23 @@ A context variable set by the caller before `graph.stream` or `graph.invoke` rea
 - A new API test replaces the graph with one that answers `verified` and asserts the three outcomes are exactly `["answered", "answered", "answered"]` (it fails if the graph says `not_found`). The `"Traceback" not in stderr` line in the start-up test is gone: it could not fail, and the exact one-line message is asserted already.
 
 ## Group B: twelve of the nineteen Minor findings
-(filled in as the tasks are done)
+Tasks 4 to 7 above fixed twelve findings: the half-finished model download, the unusable checker error, the console that cannot encode (with the `CappedGraph` comment), the retry-safe delete order, no new text for a deleted document, the failed feedback save, the empty quick check, the concurrent quick check, and the environment-dependent tests (three findings).
+
+## The real bound now
+Before: a question could pass its 180 s limit by two calls' whole retry budgets (a call retried 4 times at 60 s each, twice), about 11 minutes. Now: no attempt starts and no wait begins after the deadline, so a question ends **at most one rate wait plus one attempt after it, about two minutes** (the quick check never retries at all). The fallback still shows what was verified, or says the question took too long. Evaluation runners have no deadline and no override, so their results are unchanged (the three evidence digests equal "Evidence before").
+
+## The final review
+One fresh review (most capable model, read-only) of the whole follow-up diff. Review Focus 1 to 5 all held. One Important finding, fixed test first: the new delete order let an answer stored **while the delete waited for the document's lock** (a running summary) survive the delete; the chat cleanup now runs a second time after the document is gone (`test_an_answer_stored_while_the_delete_waits_is_removed_too`, red then green, mutation-checked).
+
+## Findings still recorded (not fixed)
+From the Phase 8 reviews (7): ready-only filter after top-k; conversation titles and trace wording after a delete; two clocks that must be one source; cache rows from a delete during a running question; error rows without friendly hints; the "partly verified" label after time is up; `CappedGraph` never triggering.
+From this follow-up's review (6 Minor): a provider 503 near the deadline is shown as "took too long" and the breaker stays closed; with 0 retries one 503 in a quick check opens the circuit breaker for 300 s so chat is refused for 5 minutes (a product decision to confirm); work done in a node refused part-way is missing from `llm_calls` and the trace (the usage counter is right); in `per_chunk` grading one step can pass the 300 s the UI wait assumes (default `batched` mode is not affected); one leak test may pass without the reset (the unit test covers it); a whole delete can still slip in between the citation check and the store.
+
+## Results
+Offline, 0 Gemini requests for the whole follow-up. Full suite 1480 passed, 2 deselected (1455 at the start). Lint, format and spec check clean; evidence digests equal "Evidence before".
 
 ## Checkpoint questions
-(three questions, answers withheld, at the end of the follow-up)
+1. Why is the call policy set inside each graph node's own call, not once when the question starts?
+2. A question's time is up while a model call is waiting to retry. What does the user see, and why is that not an error?
+3. Why does the document delete remove the chat answers before it deletes the document, and why does it do it a second time afterwards?
+(Answers withheld until the owner answers.)
