@@ -131,3 +131,9 @@ One line per concept, added in the phase where it first appears.
 - **Premise rejected:** for a trap question (one built on a false assumption), the judge's yes or no on whether the answer says the assumption is wrong; a trap passes only with a correct verdict and this set to yes (D-038).
 - **judge-3:** the judge prompt for trap questions that are not refusals; it accepts a rejected premise only when the answer says so, not when it merely says the documents do not cover the topic (D-071).
 - **Cache hit across arms:** a model call whose exact prompt was already answered in another arm's run, so it costs no request; this is why the ablations sent so few.
+
+## Phase 8
+- **Deadline:** the clock time after which a question stops starting new model calls and shows what is verified so far (180 s by default).
+- **Cache scope:** which file a cache lives in; the app uses its own cache file so clearing it never touches the benchmark's saved answers.
+- **Feedback signal:** a thumbs up or down a user gives an answer, stored with that answer's trace.
+- **Quick check:** an on-demand test of one uploaded document: the app writes a few questions from its summary, answers them, and shows which were answered, partly answered or not found.

@@ -50,7 +50,7 @@ pytest. No new libraries.
 
 **Interfaces:** Produces `evidence_hash(root: Path) -> dict[str, str]` with keys
 `"benchmark_cache_rows"` (SHA-256 over `llm_cache` rows of `storage/llm.sqlite`, ordered by key),
-`"benchmark_app_db"` (file hash of `storage/app.sqlite`), `"phase7_results"` (hash over
+`"benchmark_storage"` (one digest of `eval.baseline_run.storage_fingerprint(storage)`: every file under `storage/` except `llm.sqlite*`), `"phase7_results"` (hash over
 `eval/results/phase7/**` file names and bytes, sorted). CLI prints them as JSON.
 
 - [ ] **Step 1:** Test `test_evidence_hash_ignores_the_usage_counter`: in a temp copy, adding a
