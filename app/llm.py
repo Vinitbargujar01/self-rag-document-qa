@@ -13,6 +13,7 @@ Every request sent, and every call the breaker or budget blocked, gets a row in 
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import logging
@@ -23,7 +24,8 @@ import threading
 import time
 import uuid
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -68,6 +70,48 @@ class ProviderUnavailableError(RateLimitedError):
 
 class NoApiKeyError(RuntimeError):
     """No API key is set (UI or environment): nothing was sent (D-066)."""
+
+
+class DeadlineReachedError(RuntimeError):
+    """The question's time limit was reached, so the call (or its next retry) was not started
+    (Phase 8 follow-up, D-076). It is not a provider failure: nothing is blamed on the provider
+    and the circuit breaker is not opened."""
+
+
+@dataclass(frozen=True)
+class CallPolicy:
+    """What applies to the model calls of one graph step (D-076): the seconds left before the
+    question's deadline (None = no deadline) and a retry count that replaces the setting."""
+
+    remaining_s: Callable[[], float | None] | None = None
+    max_retries: int | None = None
+
+
+_POLICY: contextvars.ContextVar[CallPolicy | None] = contextvars.ContextVar(
+    "call_policy", default=None
+)
+
+
+def current_call_policy() -> CallPolicy | None:
+    return _POLICY.get()
+
+
+@contextmanager
+def call_policy(policy: CallPolicy | None) -> Iterator[None]:
+    """Apply `policy` to the model calls made inside the block, on this thread. It is always
+    reset on exit (set and reset in one call, so it cannot leak into another question or step,
+    and another thread, such as a background summary, never sees it)."""
+    token = _POLICY.set(policy)
+    try:
+        yield
+    finally:
+        _POLICY.reset(token)
+
+
+def _seconds_left(policy: CallPolicy | None) -> float | None:
+    if policy is None or policy.remaining_s is None:
+        return None
+    return policy.remaining_s()
 
 
 class ProviderRequestError(RuntimeError):
@@ -586,6 +630,12 @@ class LLMClient:
                 info.cached, info.input_tokens, info.output_tokens = True, inp, out
                 return schema.model_validate_json(response), info
 
+        policy = _POLICY.get()  # after the cache lookup: a cached answer costs nothing (D-076)
+        retries = (
+            policy.max_retries
+            if policy is not None and policy.max_retries is not None
+            else self.settings.max_llm_retries
+        )
         active = self.keys.current() if self.keys is not None else None
         if active is not None and active.secret is None:
             raise NoApiKeyError("no API key: add one in the app's key panel (nothing was sent)")
@@ -605,6 +655,11 @@ class LLMClient:
         estimate = estimate_tokens(messages)
         delay = self.settings.backoff_base_seconds
         while True:
+            left = _seconds_left(policy)
+            if left is not None and left <= 0:  # no new attempt, rate wait or budget check
+                raise DeadlineReachedError(
+                    "the question's time limit was reached before the call; nothing was sent"
+                )
             if self.usage.requests_today(model, counter) >= budget:
                 log_attempt(attempt=0, outcome="blocked", blocked="budget", sent=0)
                 raise BudgetExceededError(
@@ -639,7 +694,7 @@ class LLMClient:
                     error=provider_error(exc),
                     duration_ms=round((self.clock.time() - sent_at) * 1000),
                 )
-                if not is_retryable(exc) or info.attempts > self.settings.max_llm_retries:
+                if not is_retryable(exc) or info.attempts > retries:
                     if is_retryable(exc):
                         self._open_until[(counter, model)] = (
                             self.clock.time() + self.settings.circuit_cooldown_seconds
@@ -659,6 +714,11 @@ class LLMClient:
                     raise
                 wait = min(delay, self.settings.backoff_max_seconds)
                 wait *= 1 + self._rng.random() * 0.25  # jitter
+                left = _seconds_left(policy)
+                if left is not None and left <= wait:  # the retry could not start in time
+                    raise DeadlineReachedError(
+                        "the question's time limit would pass before the retry; giving up"
+                    ) from exc
                 self._wait(info, [WaitEvent(model, "backoff", wait)])
                 log.warning(
                     "%s: retryable error (%s); backing off %.1f s", model, provider_error(exc), wait
