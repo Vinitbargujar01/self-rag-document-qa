@@ -13,6 +13,8 @@ import time
 from collections.abc import Callable
 from typing import Annotated, Any, Literal, TypedDict
 
+from app.llm import CallPolicy
+
 Intent = Literal["chat", "lookup", "overview", "comparison"]
 
 
@@ -55,6 +57,7 @@ class GraphState(TypedDict, total=False):
     # global, D-075 (Phase 8): the question's time limit; absent = no limit (evaluation runners)
     deadline_at: float  # clock time after which no new model call starts
     time_limit_s: float  # the limit in seconds, for the message
+    max_llm_retries: int  # D-076: replaces the retry setting for this question's model calls
     # per pass (D-010)
     docs: list[Any]
     relevant_docs: list[Any]
@@ -96,6 +99,18 @@ def time_is_up(state: GraphState, now: Clock = time.monotonic) -> bool:
     return deadline is not None and now() >= deadline
 
 
+def policy_from_state(state: GraphState, now: Clock = time.monotonic) -> CallPolicy | None:
+    """The call policy of one question's model calls (D-076): the seconds left before its
+    deadline and its retry count. None when the state has neither (every evaluation runner), so
+    those behave exactly as before."""
+    deadline = state.get("deadline_at")
+    retries = state.get("max_llm_retries")
+    if deadline is None and retries is None:
+        return None
+    remaining = None if deadline is None else (lambda: deadline - now())
+    return CallPolicy(remaining_s=remaining, max_retries=retries)
+
+
 def asked(state: GraphState) -> str:
     """The question every node after analyze_query works on (D-064): the standalone question
     when condensing made one, else the user's own words (rule 1)."""
@@ -116,6 +131,7 @@ def initial_state(
     chat_history: list[tuple[str, str]] | None = None,
     deadline_at: float | None = None,
     time_limit_s: float | None = None,
+    max_llm_retries: int | None = None,
 ) -> GraphState:
     """The first search uses the user's question (rule 1); the history never replaces it. A
     deadline is set only for the running app (D-075); without one there is no time limit."""
@@ -137,4 +153,6 @@ def initial_state(
         state["deadline_at"] = deadline_at
         if time_limit_s is not None:
             state["time_limit_s"] = time_limit_s
+    if max_llm_retries is not None:
+        state["max_llm_retries"] = max_llm_retries
     return state

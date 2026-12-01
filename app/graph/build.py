@@ -48,8 +48,8 @@ from app.graph.routing import (
     route_after_is_sup,
     route_after_is_use,
 )
-from app.graph.state import GraphState
-from app.llm import LLMClient
+from app.graph.state import GraphState, policy_from_state
+from app.llm import DeadlineReachedError, LLMClient, call_policy
 from app.retrieval.context import ContextBuilder
 from app.retrieval.overview import OverviewPaths
 
@@ -93,7 +93,24 @@ def build_graph(
 ) -> CompiledStateGraph:
     full = last_node == "is_use"
     g = StateGraph(GraphState)
-    g.add_node(
+
+    def add_node(name: str, fn) -> None:
+        """Every node runs under the question's call policy (D-076). The policy is set and
+        reset inside this one call on this thread (a context variable set in the streaming
+        generator would be gone on the next step). A node whose model call is refused because
+        time ran out returns no update: the routers already send a timed-out question to the
+        fallback, which shows what was verified or says it took too long."""
+
+        def run(state: GraphState) -> dict:
+            with call_policy(policy_from_state(state, deps.clock)):
+                try:
+                    return fn(state)
+                except DeadlineReachedError:
+                    return {}
+
+        g.add_node(name, run)
+
+    add_node(
         "analyze_query",
         partial(
             analyze_query,
@@ -102,8 +119,8 @@ def build_graph(
             max_chars=deps.condense_max_chars,
         ),  # fmt: skip
     )
-    g.add_node("chat_answer", partial(chat_answer, list_documents=deps.list_documents))
-    g.add_node(
+    add_node("chat_answer", partial(chat_answer, list_documents=deps.list_documents))
+    add_node(
         "retrieve",
         partial(
             retrieve,
@@ -116,7 +133,7 @@ def build_graph(
     g.add_edge(START, "analyze_query")
     after_analyze = {"chat": "chat_answer", "retrieve": "retrieve", "split": "retrieve"}
     if full:
-        g.add_node(
+        add_node(
             "split_comparison",
             partial(split_comparison, llm=deps.llm, max_targets=deps.max_comparison_targets),
         )
@@ -127,7 +144,7 @@ def build_graph(
     if last_node == "retrieve":
         g.add_edge("retrieve", END)
         return g.compile()
-    g.add_node(
+    add_node(
         "is_relevant",
         partial(
             is_relevant,
@@ -142,7 +159,7 @@ def build_graph(
     if last_node == "is_relevant":
         g.add_edge("is_relevant", END)
         return g.compile()
-    g.add_node(
+    add_node(
         "generate_from_context",
         partial(generate_from_context, llm=deps.llm, prompt=deps.generate_prompt),
     )
@@ -156,11 +173,11 @@ def build_graph(
         "room": pass_calls(deps.grading_mode, deps.k),
         "now": deps.clock,
     }
-    g.add_node("is_sup", partial(is_sup, llm=deps.llm, prompt=deps.issup_prompt))
-    g.add_node("revise_answer", partial(revise_answer, llm=deps.llm))
-    g.add_node("is_use", partial(is_use, llm=deps.llm))
-    g.add_node("rewrite_question", partial(rewrite_question, llm=deps.llm))
-    g.add_node("fallback", partial(fallback, max_revisions=deps.max_revisions, now=deps.clock))
+    add_node("is_sup", partial(is_sup, llm=deps.llm, prompt=deps.issup_prompt))
+    add_node("revise_answer", partial(revise_answer, llm=deps.llm))
+    add_node("is_use", partial(is_use, llm=deps.llm))
+    add_node("rewrite_question", partial(rewrite_question, llm=deps.llm))
+    add_node("fallback", partial(fallback, max_revisions=deps.max_revisions, now=deps.clock))
     g.add_conditional_edges(
         "is_relevant",
         partial(route_after_is_relevant, **caps),

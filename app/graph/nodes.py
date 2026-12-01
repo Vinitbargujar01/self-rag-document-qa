@@ -6,6 +6,7 @@ arguments and bound once in app/graph/build.py, so tests pass fakes.
 
 from __future__ import annotations
 
+import contextvars
 import re
 import time
 from collections.abc import Callable, Sequence
@@ -451,8 +452,11 @@ def grade_per_chunk(
     prompt: IsrelPrompt = 1,
 ) -> list[tuple[bool, CallInfo]]:
     """One call per chunk, `workers` at a time (rule 12); results keep the chunks' order."""
+    # Worker threads do not inherit the context (the question's call policy lives in it), so
+    # each chunk's call runs in its own copy, made here on the calling thread (D-076).
+    jobs = [(contextvars.copy_context(), chunk) for chunk in chunks]
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        return list(pool.map(lambda c: grade_chunk(question, c, llm, prompt), chunks))
+        return list(pool.map(lambda j: j[0].run(grade_chunk, question, j[1], llm, prompt), jobs))
 
 
 def is_relevant(

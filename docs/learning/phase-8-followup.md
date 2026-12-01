@@ -18,6 +18,12 @@ A context variable set by the caller before `graph.stream` or `graph.invoke` rea
 - The policy is set and reset in one call on one thread, so it cannot leak to the next step, the next question or another thread (a background summary sees none).
 - Tests: `tests/unit/test_call_policy.py` (10); six behaviours mutation-checked (the retry count, the attempt check, the backoff check, the cache order, the reset, the breaker).
 
+### Task 2 (offline, 0 requests): the policy from the graph state, set per node
+- `app/graph/state.py`: the optional state field `max_llm_retries` and `policy_from_state(state, clock)`, which builds the policy from the question's `deadline_at` (the seconds left, read from the clock) and its retry count. A state with neither (every evaluation runner) gets **no policy**, so those runs are exactly as before.
+- `app/graph/build.py`: every node is registered through one helper that runs it under `call_policy(policy_from_state(...))`, set and reset inside the node's own call (the spike showed a policy set in the streaming generator is gone on the second step). A node whose model call is refused because time ran out returns an empty update; the routers already send a timed-out question to the fallback, so it ends with what was verified or the "took too long" message, never an error.
+- `app/graph/nodes.py`: per-chunk grading hands each worker thread its own copy of the context, so each chunk's call still runs under the question's policy.
+- One earlier test changed: the Task 6 "time up after verification keeps the verified answer" scenario now uses 50 s per call instead of 70 s. With 70 s the support check would start after the deadline, and it is now refused (the question ends in "took too long"); with 50 s the support check starts in time and finishes after it, so the verified statements are kept. New tests cover a deadline passing exactly during generate, no deadline meaning no change, retries 0 reaching all five calls, per-chunk threads, and no leak out of a question.
+
 ## Group B: twelve of the nineteen Minor findings
 (filled in as the tasks are done)
 

@@ -335,8 +335,94 @@ def test_a_question_that_runs_out_of_time_says_so_and_stores_it(make) -> None:
 
 
 def test_time_up_after_verification_keeps_what_was_verified(make) -> None:
-    service, store, script, clock = timed(make, step=70.0)  # time is up right after IsSUP
+    service, store, script, clock = timed(make, step=50.0)  # IsSUP ends at 200 s, after the 180 s
     conv = service.start("u1", "c1", "q")
     reply = service.ask("u1", conv, "What does warning W-12 mean?")
     assert reply.answer_kind == "partial" and GOOD.text in reply.answer
     assert reply.citations and "time limit reached" in reply.trace[-1]["reason"]
+
+
+# ------------------------------------------- Phase 8 follow-up Task 2 (D-076): the call policy
+
+
+def test_a_deadline_passing_during_generate_ends_in_the_fallback_not_an_error(make) -> None:
+    """Review Focus 1: generate ends exactly at the deadline, so the support check is refused
+    before it is sent; the question ends in the fallback with the too-slow message."""
+    service, store, script, clock = timed(make, step=60.0)  # 1060, 1120, 1180 = the deadline
+    conv = service.start("u1", "c1", "q")
+    reply = service.ask("u1", conv, "What does warning W-12 mean?")  # must not raise
+    assert reply.answer_kind == "timeout"
+    assert reply.answer.startswith("This question took longer than the time limit (180 s)")
+    assert script.calls == ["AnalyzeDecision", "BatchRelevance", "GeneratedAnswer"]  # no IsSUP
+    assert store.turns("u1", conv)[1].content == reply.answer
+
+
+def test_a_question_without_a_deadline_is_unchanged(make, settings) -> None:
+    """Review Focus 5: the evaluation runners start from initial_state with no deadline and no
+    override; however late the clock is, nothing is refused and the full path runs."""
+    from app.graph.state import initial_state
+
+    service, store, script, clock = timed(make, step=1000.0)  # every call takes 1000 s
+    state = initial_state("What does warning W-12 mean?", owner_id="u1", collection_id="c1")
+    out = service.graph.invoke(state)
+    assert out["answer_kind"] == "verified" and out["llm_calls"] == 5
+    assert script.calls == ["AnalyzeDecision", "BatchRelevance", "GeneratedAnswer",
+                            "SupportDecision", "UseDecision"]  # fmt: skip
+
+
+def test_retries_zero_in_the_state_reaches_every_model_call(make) -> None:
+    from app.graph.state import initial_state
+    from app.llm import current_call_policy
+
+    seen = []
+
+    class Recording(TimedScript):
+        def __call__(self, schema, messages):
+            policy = current_call_policy()
+            seen.append(None if policy is None else policy.max_retries)
+            return super().__call__(schema, messages)
+
+    clock = Ticker()
+    script = Recording(clock, 0.0, [GOOD])
+    service, store, backend, _ = make(script, clock=clock)
+    state = initial_state("What does warning W-12 mean?", owner_id="u1", collection_id="c1",
+                          max_llm_retries=0)  # fmt: skip
+    out = service.graph.invoke(state)
+    assert out["answer_kind"] == "verified"
+    assert seen == [0, 0, 0, 0, 0]
+
+
+def test_per_chunk_grading_threads_see_the_policy(make) -> None:
+    """Review Focus 4: the grading pool's worker threads do not inherit the context by
+    themselves; each chunk's call must still run under the question's policy."""
+    from app.graph.nodes import ChunkRelevance
+    from app.graph.state import initial_state
+    from app.llm import current_call_policy
+
+    seen = []
+
+    class PerChunk(TimedScript):
+        def __call__(self, schema, messages):
+            if schema is ChunkRelevance:
+                policy = current_call_policy()
+                seen.append(None if policy is None else policy.max_retries)
+                return ChunkRelevance(is_relevant=True)
+            return super().__call__(schema, messages)
+
+    clock = Ticker()
+    script = PerChunk(clock, 0.0, [GOOD])
+    service, store, backend, _ = make(script, clock=clock, grading_mode="per_chunk",
+                                      grading_workers=2)  # fmt: skip
+    state = initial_state("What does warning W-12 mean?", owner_id="u1", collection_id="c1",
+                          max_llm_retries=0)  # fmt: skip
+    service.graph.invoke(state)
+    assert seen == [0]  # one chunk, graded in a worker thread, under the policy
+
+
+def test_the_policy_does_not_leak_out_of_a_question(make) -> None:
+    from app.llm import current_call_policy
+
+    service, store, script, clock = timed(make, step=10.0)
+    conv = service.start("u1", "c1", "q")
+    service.ask("u1", conv, "What does warning W-12 mean?")
+    assert current_call_policy() is None
