@@ -163,3 +163,107 @@ def test_short_turns_are_not_changed() -> None:
     assert history_window([Turn("user", "short")], max_exchanges=3, max_chars=1000) == [
         ("user", "short")
     ]
+
+
+# ------------------------------------------- Phase 8 Task 2 (D-075): delete removes answers
+
+
+def cite(doc: str, quote: str = "q") -> dict:
+    return {"document_id": doc, "file_name": f"{doc}.txt", "locator": "p.1", "quote": quote}
+
+
+def cited_exchange(store, conv, question: str, answer: str, docs: list[str], owner="u1") -> None:
+    store.add_exchange(
+        owner, conv, Turn("user", question),
+        Turn("assistant", answer, answer_kind="verified", citations=[cite(d) for d in docs]),
+    )  # fmt: skip
+
+
+def test_remove_answers_citing_removes_the_answer_and_its_question(store) -> None:
+    conv = store.create_conversation("u1", "c1", "t")
+    cited_exchange(store, conv, "q about d1", "a1", ["d1"])
+    cited_exchange(store, conv, "q about d2", "a2", ["d2"])
+    cited_exchange(store, conv, "hello", "hi", [])
+    assert store.remove_answers_citing("u1", "d1") == 1
+    assert [t.content for t in store.turns("u1", conv)] == ["q about d2", "a2", "hello", "hi"]
+    assert store.conversation("u1", conv)["removed_answers"] == 1
+
+
+def test_an_answer_citing_deleted_and_kept_documents_is_removed(store) -> None:
+    conv = store.create_conversation("u1", "c1", "t")
+    cited_exchange(store, conv, "q both", "a both", ["d1", "d2"])
+    cited_exchange(store, conv, "q only d2", "a d2", ["d2"])
+    assert store.remove_answers_citing("u1", "d1") == 1
+    assert [t.content for t in store.turns("u1", conv)] == ["q only d2", "a d2"]
+
+
+def test_removal_is_scoped_to_the_owner(store) -> None:
+    mine = store.create_conversation("u1", "c1", "t")
+    other_db_owner = "u2"
+    add_collection(store.db, other_db_owner, "cu2")
+    theirs = store.create_conversation(other_db_owner, "cu2", "t")
+    cited_exchange(store, mine, "q", "a", ["d1"])
+    cited_exchange(store, theirs, "q", "a", ["d1"], owner=other_db_owner)
+    assert store.remove_answers_citing("u1", "d1") == 1
+    assert len(store.turns(other_db_owner, theirs)) == 2  # another owner's chat is untouched
+
+
+def test_removed_count_adds_up_and_ignores_text_that_only_mentions_the_id(store) -> None:
+    conv = store.create_conversation("u1", "c1", "t")
+    mention = Turn("assistant", "d1 is not cited here", answer_kind="verified")
+    store.add_exchange("u1", conv, Turn("user", "about d1 please"), mention)
+    cited_exchange(store, conv, "q1", "a1", ["d1"])
+    cited_exchange(store, conv, "q2", "a2", ["d1"])
+    assert store.remove_answers_citing("u1", "d1") == 2
+    assert store.remove_answers_citing("u1", "d1") == 0
+    assert store.conversation("u1", conv)["removed_answers"] == 2
+    assert len(store.turns("u1", conv)) == 2  # the text-only mention stays
+
+
+def test_history_and_listing_work_with_gaps_in_seq(store) -> None:
+    conv = store.create_conversation("u1", "c1", "t")
+    cited_exchange(store, conv, "q1", "a1", ["d1"])
+    cited_exchange(store, conv, "q2", "a2", ["d2"])
+    store.remove_answers_citing("u1", "d1")  # seq 1 and 2 are gone
+    cited_exchange(store, conv, "q3", "a3", ["d2"])  # the next seq is max + 1
+    turns = store.turns("u1", conv)
+    assert [t.content for t in turns] == ["q2", "a2", "q3", "a3"]
+    window = history_window(turns, max_exchanges=5, max_chars=100)
+    assert [c for _, c in window] == ["q2", "a2", "q3", "a3"]
+    assert [c["id"] for c in store.list_conversations("u1", "c1")] == [conv]
+
+
+def test_an_answer_finished_after_the_delete_shows_the_citation_as_deleted(tmp_path) -> None:
+    """Review Focus 1: a question that was already running when its document was deleted
+    stores an answer that cites the gone document; it is shown with the quote left out."""
+    db = Database(tmp_path / "app.sqlite")
+    add_collection(db, "u1", "c1")
+    gone = ChatStore(db, document_exists=lambda owner, doc: False)
+    conv = gone.create_conversation("u1", "c1", "t")
+    cited_exchange(gone, conv, "q", "a", ["d1"])
+    [_, answer] = gone.turns("u1", conv)
+    assert answer.citations[0]["deleted"] is True and answer.citations[0]["quote"] == ""
+
+
+def test_the_migration_adds_removed_answers_to_an_old_database(tmp_path) -> None:
+    path = tmp_path / "old.sqlite"
+    con = sqlite3.connect(path)
+    con.execute(
+        "CREATE TABLE conversations (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL,"
+        " collection_id TEXT NOT NULL, title TEXT NOT NULL, created_at REAL NOT NULL,"
+        " updated_at REAL NOT NULL)"
+    )
+    con.execute("INSERT INTO conversations VALUES ('c', 'u1', 'x', 't', 1, 1)")
+    con.commit()
+    con.close()
+    db = Database(path)
+    assert db.one("SELECT removed_answers FROM conversations WHERE id = 'c'")[0] == 0
+
+
+def test_a_quote_that_mentions_the_id_is_not_a_citation_of_it(store) -> None:
+    conv = store.create_conversation("u1", "c1", "t")
+    store.add_exchange("u1", conv, Turn("user", "q"),
+                       Turn("assistant", "a", answer_kind="verified",
+                            citations=[cite("d2", quote="see d1 for details")]))  # fmt: skip
+    assert store.remove_answers_citing("u1", "d1") == 0
+    assert len(store.turns("u1", conv)) == 2

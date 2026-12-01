@@ -436,6 +436,9 @@ def chat_tab(client, collection: dict, has_key: bool) -> None:
         "Conversation", options, key="conversation",
         format_func=lambda c: "New conversation" if c is None else titles.get(c, c),
     )  # fmt: skip
+    removed = next((c.get("removed_answers", 0) for c in convs if c["id"] == conv_id), 0)
+    if removed:  # D-075: answers whose source document was deleted are gone, and we say so
+        st.info(f"{removed} answer{'s' if removed != 1 else ''} removed: their source was deleted.")
     docs = [d for d in client.documents(cid) if d["status"] == "ready"]
     names = {d["id"]: d["file_name"] for d in docs}
     picked = st.multiselect(

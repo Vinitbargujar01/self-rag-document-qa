@@ -8,6 +8,7 @@ the chat service. Startup sends no request.
 
 from __future__ import annotations
 
+import logging
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,7 +18,7 @@ from app.config import Settings
 from app.graph.build import GraphDeps, build_graph
 from app.ingestion.service import IngestionService, build_service
 from app.keys import ApiKeys
-from app.llm import GeminiBackend, LLMClient, UsageStore
+from app.llm import CacheScopeError, GeminiBackend, LLMClient, UsageStore
 from app.retrieval.build import build_retriever
 from app.retrieval.context import ContextBuilder, make_context_builder
 from app.retrieval.live import (
@@ -29,6 +30,8 @@ from app.retrieval.live import (
 from app.retrieval.naive import load_chunks
 from app.retrieval.overview import OverviewPaths, service_summaries
 from app.storage.chats import ChatStore
+
+log = logging.getLogger(__name__)
 
 
 def graph_deps_from_settings(
@@ -86,6 +89,20 @@ class AppServices:
     graph: object
     chats: ChatService
     context: ContextBuilder
+
+    def delete_document(self, owner_id: str, document_id: str) -> dict:
+        """Delete a document and everything the app kept about it (rule 21, D-075): the file,
+        chunks, vectors and summary (ingestion), the chat answers that cite it with their
+        questions, and the app's model cache. A cache that is the shared usage file is not
+        cleared: the delete still completes, with a warning (the document is already gone)."""
+        self.ingestion.delete_document(owner_id, document_id)
+        answers = self.chats.store.remove_answers_citing(owner_id, document_id)
+        try:
+            cleared = self.llm.clear_cache()
+        except CacheScopeError:
+            log.warning("model cache not cleared: it is the shared usage file (D-075)")
+            cleared = 0
+        return {"deleted": document_id, "answers_removed": answers, "cache_rows_cleared": cleared}
 
 
 def app_settings(settings: Settings) -> Settings:

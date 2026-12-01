@@ -563,3 +563,36 @@ def test_injected_text_in_a_source_is_escaped() -> None:
     at.chat_input[0].set_value("q").run()
     body = texts(at)
     assert ":red-badge[fake" not in body and "red\\-badge\\[fake" in body  # plain() escapes
+
+
+# ------------------------------------------- Phase 8 Task 2 (D-075): removed answers note
+
+
+class RemovedClient(FakeClient):
+    def __init__(self, removed):
+        super().__init__(key_source="env")
+        self.removed = removed
+
+    def conversations(self, cid):
+        row = {"id": "conv1", "title": "earlier question", "collection_id": cid}
+        if self.removed is not None:
+            row["removed_answers"] = self.removed
+        return [row]
+
+
+def chat_tab_text(client) -> str:
+    return texts(run(client))
+
+
+@pytest.mark.parametrize(
+    ("removed", "expected"),
+    [(2, "2 answers removed: their source was deleted."),
+     (1, "1 answer removed: their source was deleted.")],
+)  # fmt: skip
+def test_conversation_shows_how_many_answers_were_removed(removed, expected) -> None:
+    assert expected in chat_tab_text(RemovedClient(removed))
+
+
+@pytest.mark.parametrize("removed", [0, None])
+def test_conversation_shows_no_note_when_nothing_was_removed(removed) -> None:
+    assert "removed: their source was deleted" not in chat_tab_text(RemovedClient(removed))

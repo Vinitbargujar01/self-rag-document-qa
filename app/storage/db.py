@@ -105,7 +105,8 @@ CREATE TABLE IF NOT EXISTS conversations (
     collection_id TEXT NOT NULL REFERENCES collections(id),
     title TEXT NOT NULL,
     created_at REAL NOT NULL,
-    updated_at REAL NOT NULL
+    updated_at REAL NOT NULL,
+    removed_answers INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS messages (
     id TEXT PRIMARY KEY,
@@ -163,8 +164,16 @@ class Database:
         self._con.executescript(SCHEMA)
         self._migrate()
 
+    def _add_column(self, table: str, name: str, ddl: str) -> None:
+        """Add a column to an older table when it is missing (safe to run on every open)."""
+        have = {r["name"] for r in self._con.execute(f"PRAGMA table_info({table})")}
+        if name not in have:
+            self._con.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
+
     def _migrate(self) -> None:
         """Bring an older database up to date. Safe to run on every open."""
+        # Phase 8 (D-075): how many answers were removed when a cited document was deleted
+        self._add_column("conversations", "removed_answers", "INTEGER NOT NULL DEFAULT 0")
         existing = {r["name"] for r in self._con.execute("PRAGMA table_info(documents)")}
         with self.tx() as con:
             for name, ddl in DOCUMENT_COLUMNS.items():

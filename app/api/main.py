@@ -223,8 +223,7 @@ def create_app(
 
     @app.delete("/documents/{doc_id}")
     def delete_document(doc_id: str) -> dict:
-        ingestion.delete_document(owner, doc_id)
-        return {"deleted": doc_id}
+        return services.delete_document(owner, doc_id)
 
     @app.get("/documents/{doc_id}/summary-estimate")
     def summary_estimate(doc_id: str) -> dict:
