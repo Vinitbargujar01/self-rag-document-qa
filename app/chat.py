@@ -39,6 +39,7 @@ class ChatReply:
     standalone_question: str
     trace: list[dict]
     llm_calls: int = 0  # every LLM call of the question, cached or not
+    message_id: str | None = None  # the stored answer's id, so the UI can attach feedback
 
 
 def lookup_from_records(records: Iterable[ChunkRecord]) -> ChunkLookup:
@@ -153,7 +154,7 @@ class ChatService:
         citations = citations_from(out, owner_id, self.lookup)
         trace = [dict(e) for e in out.get("trace") or []]
         answer = out.get("answer") or ""
-        self.store.add_exchange(
+        _, answer_seq = self.store.add_exchange(
             owner_id,
             conversation_id,
             Turn("user", question, standalone_question=standalone),
@@ -177,5 +178,6 @@ class ChatService:
                 standalone,
                 trace,
                 out.get("llm_calls", 0),
+                self.store.message_id(owner_id, conversation_id, answer_seq),
             ),
         )

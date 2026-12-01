@@ -56,8 +56,33 @@ Start the app (`scripts/run_app.sh`) and check:
 - If the app's cache is ever configured as the shared usage file, the delete still completes, logs a warning and clears nothing (the model answers about the deleted document would stay in that cache).
 - The first start after this change begins with an empty model cache (the app has its own file now).
 
-## Group 8.2: feedback
-(filled in as the tasks are done)
+## Group 8.2: feedback (offline build done 2026-12-01, 0 Gemini requests)
+
+### (a) What was built
+- **A thumbs up or down on every assistant answer**, stored on the answer's own message row next to its trace (`messages.feedback`, added to old databases by migration; the column only accepts `up` or `down`). One value per answer; it can be changed or cleared.
+- **`ChatStore.set_feedback`**: an unknown message, a user message and another owner's message are all "not found" (rule 20); any other value is refused.
+- **`PUT /messages/{id}/feedback`** with `{"value": "up" | "down" | null}` (a bad value is a 422). Message listings now include each message's `id` and `feedback`, and the streamed answer carries its `message_id`, so the UI can attach feedback to an answer the moment it appears.
+- **The UI**: Streamlit's thumbs control under each answer, preset from the stored value, saved on change; a failed save shows a plain toast.
+- No free-text comment (the smallest useful version, chosen in the design).
+
+### (b) Why this design
+The spec asks for "user feedback stored with the trace". The trace already lives on the answer's row, so the feedback is one more column on that row: nothing new to keep in sync, and deleting an answer (for example when its source document is deleted, group 8.1) deletes its feedback too.
+
+### (c) How to run (offline, 0 requests)
+    env -u GOOGLE_API_KEY -u GEMINI_API_KEY HF_HUB_OFFLINE=1 uv run pytest -q tests/unit/test_chats.py tests/unit/test_ui_app.py tests/integration/test_api.py tests/security/test_api.py -k feedback
+
+### (d) Tests and lint
+(filled in at the close of the group)
+
+### (e) Design rules covered
+Rule 20 (owner isolation): `tests/security/test_api.py::test_feedback_on_another_owners_answer_is_not_found`, `tests/unit/test_chats.py` (mutation-checked: removing the owner filter, the assistant-only filter, the value check, the UI preset or the save callback each fails a test).
+
+### (f) Checked by hand (owner, 0 requests)
+Start the app (`scripts/run_app.sh`), open a conversation that has answers (a key is needed only to ask a new question; existing answers show their thumbs without one):
+1. Click thumbs up under an answer, then thumbs down: the control follows your clicks.
+2. Click the selected thumb again to clear it.
+3. Set thumbs up, reload the page (or stop and restart the app): the same thumb is still selected.
+4. Under your own question there is no thumbs control.
 
 ## Group 8.3: quick check
 (filled in as the tasks are done)

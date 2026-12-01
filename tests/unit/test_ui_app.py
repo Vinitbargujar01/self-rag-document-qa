@@ -627,3 +627,38 @@ def test_a_timed_out_answer_is_labelled_took_too_long_not_not_found() -> None:
     at.chat_input[0].set_value("q").run()
     body = texts(at).lower()
     assert "took too long" in body and "not found in the documents" not in body
+
+
+# ------------------------------------------- Phase 8 Task 9 (D-075): feedback on answers
+
+
+class FeedbackClient(FakeClient):
+    def __init__(self, stored=None):
+        super().__init__(key_source="env")
+        self.stored = stored
+        self._messages = [
+            {"role": "user", "content": "q", "id": "m1", "feedback": None},
+            {**VERIFIED, "role": "assistant", "content": VERIFIED["answer"], "id": "m2",
+             "feedback": stored},
+        ]  # fmt: skip
+
+    def set_feedback(self, message_id, value):
+        self.calls.append(("set_feedback", message_id, value))
+        return {"id": message_id, "feedback": value}
+
+
+@pytest.mark.parametrize(("stored", "expected"), [("up", 1), ("down", 0), (None, None)])
+def test_answer_shows_feedback_control_with_stored_value(stored, expected) -> None:
+    at = run(FeedbackClient(stored))
+    controls = at.feedback
+    assert len(controls) == 1  # one per assistant answer, none under the user's question
+    assert controls[0].value == expected
+
+
+def test_clicking_thumbs_saves_the_feedback_for_that_answer() -> None:
+    client = FeedbackClient(None)
+    at = run(client)
+    at.feedback[0].set_value(1).run()  # thumbs up
+    assert ("set_feedback", "m2", "up") in client.calls
+    at.feedback[0].set_value(0).run()  # changed to thumbs down
+    assert ("set_feedback", "m2", "down") in client.calls

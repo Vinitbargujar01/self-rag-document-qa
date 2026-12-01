@@ -136,3 +136,18 @@ def test_a_malformed_key_request_does_not_echo_the_body(api) -> None:
     assert res.status_code == 422 and KEY_A not in res.text
     res = client.put("/settings/api-key", content=f'{{"key": "{KEY_A}"'.encode())  # bad JSON
     assert res.status_code == 422 and KEY_A not in res.text
+
+
+def test_feedback_on_another_owners_answer_is_not_found(api) -> None:
+    """Rule 20: another owner's message looks exactly like a message that does not exist."""
+    from app.storage.chats import Turn
+
+    client, services, _ = api
+    cid, _ = build_index(services.ingestion, "someone-else", ["px114_maintenance_log.txt"])
+    conv = services.chats.start("someone-else", cid, "q")
+    store = services.chats.store
+    store.add_exchange("someone-else", conv, Turn("user", "q"),
+                       Turn("assistant", "a", answer_kind="verified"))  # fmt: skip
+    theirs = store.turns("someone-else", conv)[1].id
+    assert client.put(f"/messages/{theirs}/feedback", json={"value": "up"}).status_code == 404
+    assert store.turns("someone-else", conv)[1].feedback is None

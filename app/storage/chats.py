@@ -34,6 +34,8 @@ class Turn:
     confidence: str | None = None
     citations: list[dict] = field(default_factory=list)
     trace: list[dict] = field(default_factory=list)
+    id: str | None = None  # the stored message's id (Phase 8, D-075); None before it is stored
+    feedback: str | None = None  # "up" | "down" | None, set on assistant answers
 
 
 class ChatStore:
@@ -145,9 +147,36 @@ class ChatStore:
                     self._read_citation(owner_id, c) for c in json.loads(r["citations_json"])
                 ],
                 trace=json.loads(r["trace_json"]),
+                id=r["id"],
+                feedback=r["feedback"],
             )
             for r in rows
         ]
+
+    def message_id(self, owner_id: str, conversation_id: str, seq: int) -> str | None:
+        """The id of one stored message of this owner's conversation (None if there is none)."""
+        row = self.db.one(
+            "SELECT id FROM messages WHERE conversation_id = ? AND seq = ? AND owner_id = ?",
+            (conversation_id, seq, owner_id),
+        )
+        return row["id"] if row else None
+
+    def set_feedback(
+        self, owner_id: str, message_id: str, value: Literal["up", "down"] | None
+    ) -> None:
+        """A thumbs up or down on an assistant answer, or None to clear it (Phase 8, D-075). It
+        sits on the answer's own row, next to its trace. An unknown message, a user message and
+        another owner's message are all reported as not found (rule 20)."""
+        if value not in ("up", "down", None):
+            raise ValueError(f"feedback must be 'up', 'down' or None, not {value!r}")
+        with self.db.tx() as con:
+            row = con.execute(
+                "SELECT 1 FROM messages WHERE id = ? AND owner_id = ? AND role = 'assistant'",
+                (message_id, owner_id),
+            ).fetchone()
+            if row is None:
+                raise ConversationNotFoundError("message not found")
+            con.execute("UPDATE messages SET feedback = ? WHERE id = ?", (value, message_id))
 
     def remove_answers_citing(self, owner_id: str, document_id: str) -> int:
         """Delete every assistant answer that cites the document, with the user question just

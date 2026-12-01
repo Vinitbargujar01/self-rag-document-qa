@@ -145,6 +145,9 @@ class ApiClient:
     def messages(self, conv_id: str) -> list[dict]:
         return self._call("GET", f"/conversations/{conv_id}/messages")
 
+    def set_feedback(self, message_id: str, value: str | None) -> dict:
+        return self._call("PUT", f"/messages/{message_id}/feedback", json={"value": value})
+
     def ask(
         self, conv_id: str, question: str, doc_ids: list[str] | None = None
     ) -> Iterator[tuple[str, dict]]:

@@ -22,6 +22,7 @@ import secrets
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack
 from pathlib import Path
+from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -81,6 +82,12 @@ class NewCollection(BaseModel):
 
 class NewConversation(BaseModel):
     first_question: str
+
+
+class FeedbackIn(BaseModel):
+    """A thumbs up or down on an answer; null clears it (Phase 8, D-075). The field is required."""
+
+    value: Literal["up", "down"] | None
 
 
 class Question(BaseModel):
@@ -251,6 +258,11 @@ def create_app(
     @app.get("/conversations/{conv_id}/messages")
     def messages(conv_id: str) -> list[dict]:
         return [dataclasses.asdict(t) for t in chats.store.turns(owner, conv_id)]
+
+    @app.put("/messages/{message_id}/feedback")
+    def set_feedback(message_id: str, body: FeedbackIn) -> dict:
+        chats.store.set_feedback(owner, message_id, body.value)
+        return {"id": message_id, "feedback": body.value}
 
     @app.post("/conversations/{conv_id}/ask")
     def ask(conv_id: str, body: Question):

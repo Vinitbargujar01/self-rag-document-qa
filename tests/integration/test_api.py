@@ -235,3 +235,39 @@ def test_start_up_without_local_models_exits_with_one_line(settings, monkeypatch
         main.create_from_env()
     assert str(info.value) == "Local models are missing. Run: uv run python scripts/fetch_models.py"
     assert "Traceback" not in capsys.readouterr().err
+
+
+# ------------------------------------------- Phase 8 Task 9 (D-075): feedback on answers
+
+
+def asked(client):
+    """A conversation with one answered question; returns (conversation id, answer event)."""
+    client.put("/settings/api-key", json={"key": KEY_A})
+    cid = collection(client)
+    conv = client.post(f"/collections/{cid}/conversations", json={"first_question": "q"}).json()
+    res = client.post(f"/conversations/{conv['id']}/ask", json={"question": "Which documents?"})
+    return conv["id"], sse_events(res.text)[-1][1]
+
+
+def test_feedback_round_trip_via_the_api(api) -> None:
+    client, _, _ = api
+    conv, answer = asked(client)
+    mid = answer["message_id"]  # the UI learns the id of the answer it just streamed
+    messages = client.get(f"/conversations/{conv}/messages").json()
+    assert [m["id"] for m in messages][1] == mid and messages[1]["feedback"] is None
+    for value in ("up", "down", None):
+        res = client.put(f"/messages/{mid}/feedback", json={"value": value})
+        assert res.status_code == 200 and res.json() == {"id": mid, "feedback": value}
+        assert client.get(f"/conversations/{conv}/messages").json()[1]["feedback"] == value
+
+
+def test_feedback_with_a_bad_value_or_on_a_user_message_is_refused(api) -> None:
+    client, _, _ = api
+    conv, answer = asked(client)
+    messages = client.get(f"/conversations/{conv}/messages").json()
+    assert client.put(f"/messages/{answer['message_id']}/feedback",
+                      json={"value": "sideways"}).status_code == 422  # fmt: skip
+    assert client.put(f"/messages/{messages[0]['id']}/feedback",
+                      json={"value": "up"}).status_code == 404  # fmt: skip
+    assert client.put("/messages/nope/feedback", json={"value": "up"}).status_code == 404
+    assert client.get(f"/conversations/{conv}/messages").json()[1]["feedback"] is None

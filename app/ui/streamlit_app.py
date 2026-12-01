@@ -387,9 +387,23 @@ def source_chips(citations: list[dict]) -> list[str]:
     return chips
 
 
-def show_answer(reply: dict) -> None:
+FEEDBACK_INDEX = {"up": 1, "down": 0}  # st.feedback("thumbs") returns 1 for up, 0 for down
+FEEDBACK_VALUE = {1: "up", 0: "down"}
+
+
+def save_feedback(client, message_id: str, key: str) -> None:
+    """The thumbs control changed: store the value (None when it was cleared) with the answer."""
+    value = FEEDBACK_VALUE.get(st.session_state.get(key))
+    try:
+        client.set_feedback(message_id, value)
+    except ApiError as err:
+        st.toast(f"Could not save your feedback: {hint(err)}", icon=":material/error:")
+
+
+def show_answer(reply: dict, client=None) -> None:
     """The answer card (Clean Pro, D-070): kind and confidence badges, the answer, source
-    chips with their quotes, the steps, then the full reflection trace."""
+    chips with their quotes, the steps, then the full reflection trace; with a client and a
+    stored message id, a thumbs up or down saved with the answer (Phase 8, D-075)."""
     kind = reply.get("answer_kind")
     label = KIND_LABELS.get(kind, "Answer from the document list")
     color, icon = KIND_BADGES.get(kind, ("blue", ":material/list:"))
@@ -422,6 +436,13 @@ def show_answer(reply: dict) -> None:
                       "waited s": e.get("waited_s")} for e in trace],
                     hide_index=True,
                 )  # fmt: skip
+        message_id = reply.get("id") or reply.get("message_id")
+        if client is not None and message_id:
+            key = f"feedback_{message_id}"
+            st.feedback(
+                "thumbs", key=key, default=FEEDBACK_INDEX.get(reply.get("feedback")),
+                on_change=save_feedback, args=(client, message_id, key),
+            )  # fmt: skip
 
 
 def chat_tab(client, collection: dict, has_key: bool) -> None:
@@ -453,7 +474,7 @@ def chat_tab(client, collection: dict, has_key: bool) -> None:
                 if turn["role"] == "user":
                     st.markdown(plain(turn["content"]))
                 else:
-                    show_answer(turn)
+                    show_answer(turn, client)
     if not docs:
         st.info("Upload a document first; then ask about it here.")
     question = st.chat_input(
@@ -487,7 +508,7 @@ def chat_tab(client, collection: dict, has_key: bool) -> None:
                                            payload.get("provider_status"))))  # fmt: skip
             if reply is not None:
                 status.update(label=f"Done in {step} steps", state="complete", expanded=False)
-                show_answer(reply)
+                show_answer(reply, client)
             elif not stopped:
                 status.update(label="Stopped", state="error")
                 st.error("The answer did not arrive. Try the question again.")

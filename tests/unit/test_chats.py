@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import sqlite3
 
 import pytest
@@ -48,7 +49,8 @@ def test_turns_round_trip_in_order(store) -> None:
     store.add_turn("u1", conv, ASSISTANT)
     got = store.turns("u1", conv)
     assert [t.role for t in got] == ["user", "assistant"]
-    assert got[0] == user
+    assert got[0].id  # a stored message has an id (Phase 8, D-075); the rest round-trips
+    assert dataclasses.replace(got[0], id=None) == user
     # d1 is not in this database, so the default check reads it back as deleted (Task 1 rule)
     assert got[1].content == ASSISTANT.content and got[1].trace == ASSISTANT.trace
     assert (got[1].answer_kind, got[1].confidence) == ("verified", "high")
@@ -267,3 +269,81 @@ def test_a_quote_that_mentions_the_id_is_not_a_citation_of_it(store) -> None:
                             citations=[cite("d2", quote="see d1 for details")]))  # fmt: skip
     assert store.remove_answers_citing("u1", "d1") == 0
     assert len(store.turns("u1", conv)) == 2
+
+
+# ------------------------------------------- Phase 8 Task 9 (D-075): feedback on answers
+
+from app.storage.chats import ConversationNotFoundError  # noqa: E402
+
+
+def traced_exchange(store, conv, owner="u1") -> None:
+    store.add_exchange(
+        owner, conv, Turn("user", "q"),
+        Turn("assistant", "a", answer_kind="verified", citations=[cite("d1")],
+             trace=[{"node": "analyze_query", "decision": "lookup"}]),
+    )  # fmt: skip
+
+
+def test_turns_carry_a_unique_id_and_no_feedback_at_first(store) -> None:
+    conv = store.create_conversation("u1", "c1", "t")
+    traced_exchange(store, conv)
+    turns = store.turns("u1", conv)
+    assert all(t.id for t in turns) and len({t.id for t in turns}) == 2
+    assert all(t.feedback is None for t in turns)
+
+
+def test_feedback_set_change_and_clear(store) -> None:
+    conv = store.create_conversation("u1", "c1", "t")
+    traced_exchange(store, conv)
+    mid = store.turns("u1", conv)[1].id
+    for value in ("up", "down", None):
+        store.set_feedback("u1", mid, value)
+        assert store.turns("u1", conv)[1].feedback == value
+
+
+def test_feedback_is_stored_with_the_answer_and_its_trace(store) -> None:
+    conv = store.create_conversation("u1", "c1", "t")
+    traced_exchange(store, conv)
+    mid = store.turns("u1", conv)[1].id
+    store.set_feedback("u1", mid, "down")
+    answer = store.turns("u1", conv)[1]
+    assert answer.feedback == "down" and answer.trace == [
+        {"node": "analyze_query", "decision": "lookup"}
+    ]
+    assert answer.citations and answer.content == "a"
+
+
+def test_feedback_is_refused_for_user_messages_other_owners_and_unknown_ids(store) -> None:
+    add_collection(store.db, "u2", "cu2")
+    conv = store.create_conversation("u1", "c1", "t")
+    traced_exchange(store, conv)
+    user_id, answer_id = (t.id for t in store.turns("u1", conv))
+    for owner, message in (("u1", user_id), ("u2", answer_id), ("u1", "no-such-id")):
+        with pytest.raises(ConversationNotFoundError):
+            store.set_feedback(owner, message, "up")
+    assert all(t.feedback is None for t in store.turns("u1", conv))  # nothing was written
+
+
+def test_a_feedback_value_other_than_up_down_or_none_is_refused(store) -> None:
+    conv = store.create_conversation("u1", "c1", "t")
+    traced_exchange(store, conv)
+    mid = store.turns("u1", conv)[1].id
+    with pytest.raises(ValueError):
+        store.set_feedback("u1", mid, "sideways")
+    assert store.turns("u1", conv)[1].feedback is None
+
+
+def test_the_migration_adds_feedback_to_an_old_messages_table(tmp_path) -> None:
+    path = tmp_path / "old.sqlite"
+    con = sqlite3.connect(path)
+    con.execute(
+        "CREATE TABLE messages (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL,"
+        " owner_id TEXT NOT NULL, seq INTEGER NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL,"
+        " standalone_question TEXT, answer_kind TEXT, confidence TEXT,"
+        " citations_json TEXT NOT NULL DEFAULT '[]', trace_json TEXT NOT NULL DEFAULT '[]',"
+        " created_at REAL NOT NULL)"
+    )
+    con.commit()
+    con.close()
+    db = Database(path)
+    assert "feedback" in {r["name"] for r in db.query("PRAGMA table_info(messages)")}
