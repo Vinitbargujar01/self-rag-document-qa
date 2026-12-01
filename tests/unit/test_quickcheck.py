@@ -115,21 +115,30 @@ def run(answer_llm, graph, questions=("Q1?", "Q2?", "Q3?"), **kw):
     return run_quick_check(**{**args, **kw}), backend
 
 
-def test_estimate_defaults_are_61_and_16() -> None:
+def settings_with(**update):
     from app.config import get_settings
 
-    assert quick_check_estimate(get_settings()) == {
+    base = {"quick_check_questions": 3, "max_llm_calls_per_question": 20, "max_llm_retries": 3}
+    return get_settings().model_copy(update={**base, **update})  # explicit: env-proof
+
+
+def test_estimate_counts_every_retry_attempt_as_a_request() -> None:
+    """Review of groups 8.2 and 8.3, Important 1: with the app's 3 retries each of the 61 calls can
+    be sent 4 times (every attempt counts), as the Summarize estimate already assumes."""
+    assert quick_check_estimate(settings_with()) == {
+        "questions": 3, "max_requests": 244, "typical_requests": 16,
+    }  # fmt: skip
+
+
+def test_estimate_is_61_and_16_without_retries_as_in_the_live_script() -> None:
+    assert quick_check_estimate(settings_with(max_llm_retries=0)) == {
         "questions": 3, "max_requests": 61, "typical_requests": 16,
     }  # fmt: skip
 
 
 def test_estimate_follows_the_settings() -> None:
-    from app.config import get_settings
-
-    s = get_settings().model_copy(
-        update={"quick_check_questions": 2, "max_llm_calls_per_question": 10}
-    )
-    assert quick_check_estimate(s) == {"questions": 2, "max_requests": 21, "typical_requests": 11}
+    s = settings_with(quick_check_questions=2, max_llm_calls_per_question=10, max_llm_retries=1)
+    assert quick_check_estimate(s) == {"questions": 2, "max_requests": 42, "typical_requests": 11}
 
 
 @pytest.mark.parametrize(
@@ -151,6 +160,15 @@ def test_each_question_runs_on_this_document_alone_with_its_own_deadline(answer_
         assert state["doc_ids"] == ["d1"] and state["owner_id"] == "u1"
         assert state["collection_id"] == "c1" and state["chat_history"] == []
         assert state["deadline_at"] == 1180.0 and state["time_limit_s"] == 180.0
+
+
+def test_a_timed_out_question_stops_the_run_like_any_other_error(answer_llm) -> None:
+    """Review of groups 8.2 and 8.3, #3: a timeout is shown as an error, so the run stops there
+    (D-043); the remaining questions are not run."""
+    graph = FakeGraph({"Q2?": {"answer_kind": "timeout", "answer": "It took too long."}})
+    rows, _ = run(answer_llm, graph)
+    assert [r["outcome"] for r in rows] == ["answered", "error"]
+    assert [s["question"] for s in graph.states] == ["Q1?", "Q2?"]
 
 
 def test_an_error_stops_the_run_and_is_shown_as_a_plain_row(answer_llm) -> None:
@@ -320,3 +338,16 @@ def test_the_benchmark_storage_folder_is_refused() -> None:
     benchmark = get_settings().model_copy(update={"storage_dir": PROJECT_ROOT / "storage"})
     with pytest.raises(RuntimeError, match="storage"):
         demo.check_demo_storage(benchmark)
+
+
+def test_the_dry_run_prices_a_live_run_and_shows_the_apps_larger_maximum(
+    settings, tokenizer, capsys
+) -> None:
+    """The live script requires retries 0, so its numbers are 61 and 16; the app, with 3 retries,
+    can use up to 244, and the dry run says so instead of hiding it."""
+    services, _ = ready_services(settings, tokenizer)
+    services.settings = services.settings.model_copy(update={"max_llm_retries": 3})
+    assert demo.main([*ARGS, "--dry-run"], services=services) == 0
+    out = capsys.readouterr().out
+    assert "at most 61 requests" in out and "typically about 16" in out
+    assert "up to 244" in out and "retries" in out

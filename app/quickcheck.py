@@ -93,12 +93,15 @@ OUTCOMES: dict[str | None, Outcome] = {
 
 
 def quick_check_estimate(settings: Settings) -> dict:
-    """What a quick check can cost: one request to write the questions, then each question at
-    most the per-question call limit (typically about 5)."""
+    """What a quick check can cost: one call to write the questions, then each question at most
+    the per-question call limit (typically about 5 calls). Every retry attempt of a call is a
+    request too (D-026), so the maximum multiplies by 1 + the retries, as the Summarize estimate
+    does; the live script runs with 0 retries, where the maximum is 61."""
     n = settings.quick_check_questions
+    calls = 1 + n * settings.max_llm_calls_per_question
     return {
         "questions": n,
-        "max_requests": 1 + n * settings.max_llm_calls_per_question,
+        "max_requests": calls * (1 + settings.max_llm_retries),
         "typical_requests": 1 + n * 5,
     }
 
@@ -118,8 +121,8 @@ def run_quick_check(
 ) -> list[QuickCheckRow]:
     """Write up to `n` questions from the summary, then run each through `graph` on this
     document alone, with its own time limit. Nothing is written to the chat tables. The run
-    stops at the first question that errors (D-043): that row shows a plain message and the
-    remaining questions are not run, so a provider outage is not asked about again."""
+    stops at the first question that errors or times out (D-043): that row shows a plain message
+    and the remaining questions are not run, so a provider outage is not asked about again."""
     rows: list[QuickCheckRow] = []
     for question in generate_test_questions(llm, summary, n):
         state = initial_state(
@@ -137,12 +140,15 @@ def run_quick_check(
             rows.append({"question": question, "outcome": "error", "answer": message,
                          "citations": []})  # fmt: skip
             break
+        outcome = OUTCOMES.get(out.get("answer_kind"), "not found")
         rows.append(
             {
                 "question": question,
-                "outcome": OUTCOMES.get(out.get("answer_kind"), "not found"),
+                "outcome": outcome,
                 "answer": out.get("answer") or "",
                 "citations": citations_from(out, owner_id, lookup),
             }
         )
+        if outcome == "error":  # a timeout: the provider is slow or down, so stop here too
+            break
     return rows

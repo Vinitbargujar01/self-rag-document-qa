@@ -129,12 +129,18 @@ def main(argv: list[str] | None = None, *, services: AppServices | None = None) 
 
     model = llm.model_for("generator")
     used, budget = llm.requests_today(model), llm.daily_budget(model)
-    est = quick_check_estimate(settings)
+    # A live run needs retries 0, so it is priced that way; the app, which retries failed calls,
+    # can use more, and the dry run says so (review of groups 8.2 and 8.3, Important 1).
+    est = quick_check_estimate(settings.model_copy(update={"max_llm_retries": 0}))
+    in_app = quick_check_estimate(settings)["max_requests"]
     print(f"quick check of {args.document} (collection {args.collection})")
     per_question = settings.max_llm_calls_per_question
     print(f"questions: {est['questions']}; at most {est['max_requests']} requests, "
           f"typically about {est['typical_requests']} "
           f"(1 to write the questions, then up to {per_question} each)")  # fmt: skip
+    if in_app != est["max_requests"]:
+        print(f"in the app, which retries a failed call {settings.max_llm_retries} times, the same "
+              f"check can use up to {in_app} requests")  # fmt: skip
     print(f"today: {used} of {budget} used; after this run at most "
           f"{used + est['max_requests']} of {budget}")  # fmt: skip
     if args.dry_run:
