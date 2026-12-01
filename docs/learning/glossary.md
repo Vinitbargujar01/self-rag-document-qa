@@ -127,3 +127,7 @@ One line per concept, added in the phase where it first appears.
 - **Self-judged:** the judge model is the same model family as the generator, so its verdicts may be generous.
 - **Processing latency:** a question's time without the rate limiter's waiting.
 - **Reservation:** the requests a run sets aside for a question's worst case (up to the 20-call limit), so the cap is never passed.
+- **Hand check:** a person reads a sample of the system's answers and gives their own verdicts without seeing the judge's, so the judge can be compared with a human reading. Here the verdicts were written by Claude (D-072).
+- **Premise rejected:** for a trap question (one built on a false assumption), the judge's yes or no on whether the answer says the assumption is wrong; a trap passes only with a correct verdict and this set to yes (D-038).
+- **judge-3:** the judge prompt for trap questions that are not refusals; it accepts a rejected premise only when the answer says so, not when it merely says the documents do not cover the topic (D-071).
+- **Cache hit across arms:** a model call whose exact prompt was already answered in another arm's run, so it costs no request; this is why the ablations sent so few.
