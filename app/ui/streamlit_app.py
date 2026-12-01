@@ -41,6 +41,7 @@ KIND_LABELS = {
     "verified": "Verified answer",
     "partial": "Partly verified answer",
     "not_found": "Not found in the documents",
+    "timeout": "Took too long",
 }
 STYLE_PATH = Path(__file__).resolve().parent / "style.css"
 _MD_SPECIAL = re.compile(r"([\\`*_{}\[\]()#+\-!|<>~=$])")  # $ would start math
@@ -358,6 +359,7 @@ KIND_BADGES = {
     "verified": ("green", ":material/verified:"),
     "partial": ("orange", ":material/rule:"),
     "not_found": ("gray", ":material/search_off:"),
+    "timeout": ("orange", ":material/hourglass_top:"),
 }
 STEP_SHORT = {
     "condense": "Follow-up", "analyze_query": "Read", "chat_answer": "Document list",

@@ -138,3 +138,50 @@ def test_not_useful_rewrites_then_falls_back(isuse) -> None:
     assert use(isuse) == "rewrite"
     assert use(isuse, rewrite_tries=2) == "fallback"
     assert use(isuse, llm_calls=17) == "fallback"
+
+
+# ------------------------------------------- Phase 8 Task 6 (D-075): the question's time limit
+
+CAPS = {"max_rewrites": 2, "max_llm_calls": 20}
+DOC = object()
+
+
+def at(seconds: float):
+    return lambda: seconds
+
+
+def timed(state: dict, deadline: float = 50.0) -> dict:
+    return {**state, "deadline_at": deadline}
+
+
+TIME_UP_CASES = [  # each would go on to another model call if there were time
+    (route_after_is_relevant, {"relevant_docs": [DOC]}, {**CAPS}),
+    (route_after_is_relevant, {"relevant_docs": []}, {**CAPS}),
+    (route_after_is_sup, {"issup": "fully_supported"}, {**CAPS, "max_revisions": 2}),
+    (route_after_is_sup, {"issup": "partially_supported"}, {**CAPS, "max_revisions": 2}),
+    (route_after_is_sup, {"issup": "no_support"}, {**CAPS, "max_revisions": 2}),
+    (route_after_is_use, {"isuse": "not_useful"}, {**CAPS}),
+]
+NORMAL_ROUTES = ["generate", "rewrite", "is_use", "revise_answer", "rewrite", "rewrite"]
+
+
+@pytest.mark.parametrize(("router", "state", "kw"), TIME_UP_CASES)
+def test_time_up_routes_every_router_to_fallback(router, state, kw) -> None:
+    assert router(timed(state), now=at(100.0), **kw) == "fallback"
+
+
+def test_time_up_does_not_throw_away_a_finished_useful_answer() -> None:
+    assert route_after_is_use(timed({"isuse": "useful"}), now=at(100.0), **CAPS) == "end"
+
+
+@pytest.mark.parametrize(("case", "expected"), list(zip(TIME_UP_CASES, NORMAL_ROUTES, strict=True)))
+def test_before_the_deadline_routing_is_unchanged(case, expected) -> None:
+    router, state, kw = case
+    assert router(timed(state), now=at(40.0), **kw) == expected
+
+
+@pytest.mark.parametrize(("case", "expected"), list(zip(TIME_UP_CASES, NORMAL_ROUTES, strict=True)))
+def test_no_deadline_means_no_time_limit(case, expected) -> None:
+    router, state, kw = case
+    assert router(state, now=at(10.0**9), **kw) == expected  # evaluation runners set no deadline
+    assert router(state, **kw) == expected  # and the default clock is never consulted

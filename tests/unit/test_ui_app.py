@@ -596,3 +596,24 @@ def test_conversation_shows_how_many_answers_were_removed(removed, expected) -> 
 @pytest.mark.parametrize("removed", [0, None])
 def test_conversation_shows_no_note_when_nothing_was_removed(removed) -> None:
     assert "removed: their source was deleted" not in chat_tab_text(RemovedClient(removed))
+
+
+# ------------------------------------------- Phase 8 Task 6 (D-075): the question's time limit
+
+
+def test_ui_waits_longer_than_limit_plus_one_call() -> None:
+    """Review Focus 3: a question may overrun its limit by one model call."""
+    from app.config import get_settings
+    from app.ui.client import QUESTION_TIMEOUT
+
+    s = get_settings()
+    assert s.question_time_limit_seconds + s.llm_timeout_seconds <= QUESTION_TIMEOUT
+
+
+def test_a_timed_out_answer_is_labelled_took_too_long_not_not_found() -> None:
+    reply = {**VERIFIED, "answer": "This question took longer than the time limit (180 s).",
+             "answer_kind": "timeout", "confidence": "low", "citations": []}  # fmt: skip
+    at = run(FakeClient(key_source="ui", events=[("answer", reply)]))
+    at.chat_input[0].set_value("q").run()
+    body = texts(at).lower()
+    assert "took too long" in body and "not found in the documents" not in body

@@ -16,7 +16,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.baseline import Retriever, format_locator
-from app.graph.state import GraphState, TraceEntry, asked, reset_pass
+from app.graph.state import GraphState, TraceEntry, asked, reset_pass, time_is_up
 from app.llm import CallInfo, LLMClient, Messages
 from app.prompts import (
     ANALYZE_SYSTEM,
@@ -1079,15 +1079,31 @@ def rewrite_question(state: GraphState, *, llm: LLMClient) -> dict:
 # --------------------------------------------------------------------------- fallback
 
 NOT_FOUND = "The documents in this collection do not answer this question. Searched for: {queries}."
+TOO_SLOW = (
+    "This question took longer than the time limit ({seconds} s), and nothing was verified in "
+    "time. Try again, or ask about fewer documents."
+)
 
 
-def fallback(state: GraphState, *, max_revisions: int) -> dict:
-    """The last step when a cap or the call limit is reached (SPEC.md:38). No LLM call: it
-    shows only the best pass's verified statements (rule 3), or a not-found message that
-    says what was searched (D-007). Confidence (D-060): medium for a partial answer that hit
-    the revision cap, low for everything else."""
+def fallback(
+    state: GraphState, *, max_revisions: int, now: Callable[[], float] = time.monotonic
+) -> dict:
+    """The last step when a cap, the call limit or the time limit is reached (SPEC.md:38,
+    D-075). No LLM call: it shows only the best pass's verified statements (rule 3), or a
+    not-found message that says what was searched (D-007), or, when time ran out with
+    nothing verified, a message saying so (answer kind "timeout"). Confidence (D-060): medium
+    for a partial answer that hit the revision cap, low for everything else."""
     start = time.perf_counter()
     verified = list(state.get("verified_statements") or [])
+    out_of_time = time_is_up(state, now)
+    if not verified and out_of_time:
+        seconds = f"{state.get('time_limit_s', 0):.0f}"
+        return {
+            "answer": TOO_SLOW.format(seconds=seconds),
+            "answer_kind": "timeout",
+            "confidence": "low",
+            "trace": [_entry("fallback", "timeout", "time limit reached; nothing verified", start)],
+        }
     if verified:
         answer = render_answer(verified, state.get("verified_not_covered") or [], asked(state))
         at_cap = (
@@ -1096,6 +1112,8 @@ def fallback(state: GraphState, *, max_revisions: int) -> dict:
         )
         kind, confidence = "partial", "medium" if at_cap else "low"
         reason = f"{count(len(verified), 'verified statement')} shown"
+        if out_of_time:
+            reason = f"time limit reached; {reason}"
     else:
         tried = list(dict.fromkeys(state.get("queries_tried") or [asked(state)]))
         answer = NOT_FOUND.format(queries="; ".join(f'"{q}"' for q in tried))

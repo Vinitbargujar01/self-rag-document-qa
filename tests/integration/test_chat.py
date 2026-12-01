@@ -261,3 +261,82 @@ def test_a_chunk_deleted_during_the_question_keeps_its_citation() -> None:
         }  # fmt: skip
     ]
     assert citations_from(state, "u2", empty) == []  # never another owner's record
+
+
+# ------------------------------------------- Phase 8 Task 6 (D-075): the question's time limit
+
+
+class Ticker:
+    """A fake clock shared by the chat service and the graph."""
+
+    def __init__(self, start: float = 1000.0) -> None:
+        self.t = start
+
+    def __call__(self) -> float:
+        return self.t
+
+
+class TimedScript(Script):
+    """Every model call takes `step` seconds on the shared fake clock."""
+
+    def __init__(self, clock: Ticker, step: float, statements) -> None:
+        super().__init__(statements)
+        self.clock, self.step, self.calls = clock, step, []
+
+    def __call__(self, schema, messages):
+        self.clock.t += self.step
+        self.calls.append(schema.__name__)
+        return super().__call__(schema, messages)
+
+
+def timed(make, step: float):
+    clock = Ticker()
+    script = TimedScript(clock, step, [GOOD])
+    service, store, backend, _ = make(script, clock=clock)
+    service.clock = clock
+    return service, store, script, clock
+
+
+class Spy:
+    def __init__(self, graph) -> None:
+        self.graph, self.starts = graph, []
+
+    def stream(self, state, **kw):
+        self.starts.append(dict(state))
+        return self.graph.stream(state, **kw)
+
+
+def test_chat_sets_the_deadline_from_settings(make, settings) -> None:
+    service, store, script, clock = timed(make, step=0.0)
+    service.graph = Spy(service.graph)
+    conv = service.start("u1", "c1", "q")
+    service.ask("u1", conv, "What does warning W-12 mean?")
+    [start] = service.graph.starts
+    assert start["deadline_at"] == 1000.0 + settings.question_time_limit_seconds
+    assert start["time_limit_s"] == settings.question_time_limit_seconds == 180.0
+
+
+def test_a_question_with_time_to_spare_is_answered_as_usual(make) -> None:
+    service, store, script, clock = timed(make, step=10.0)
+    conv = service.start("u1", "c1", "q")
+    reply = service.ask("u1", conv, "What does warning W-12 mean?")
+    assert reply.answer_kind == "verified" and reply.llm_calls == 5
+
+
+def test_a_question_that_runs_out_of_time_says_so_and_stores_it(make) -> None:
+    service, store, script, clock = timed(make, step=100.0)  # 1100 (analyze), 1200 (IsREL)
+    conv = service.start("u1", "c1", "q")
+    reply = service.ask("u1", conv, "What does warning W-12 mean?")
+    assert reply.answer_kind == "timeout" and reply.confidence == "low"
+    assert reply.answer.startswith("This question took longer than the time limit (180 s)")
+    assert script.calls == ["AnalyzeDecision", "BatchRelevance"]  # no generate, no support check
+    assert store.turns("u1", conv)[1].content == reply.answer
+    assert reply.citations == []
+
+
+def test_time_up_after_verification_keeps_what_was_verified(make) -> None:
+    service, store, script, clock = timed(make, step=70.0)  # time is up right after IsSUP
+    conv = service.start("u1", "c1", "q")
+    reply = service.ask("u1", conv, "What does warning W-12 mean?")
+    assert reply.answer_kind == "partial" and GOOD.text in reply.answer
+    assert reply.citations and "time limit reached" in reply.trace[-1]["reason"]
