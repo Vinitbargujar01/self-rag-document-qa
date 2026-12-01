@@ -136,3 +136,33 @@ Range `1fa8515..0260612`. Verdict "with fixes": no Critical, 1 Important, 11 Min
 2. The 180 s limit on a question is "soft". Explain why a question can run longer than 180 s on a slow day, what would make it a hard limit, and why the UI waits 360 s for the next event.
 3. The quick-check button says "at most 244 requests" while the live script says "at most 61" for the same check. Why do the two numbers differ, and why does the script refuse a cap below 61?
 
+
+### Checkpoint answers (written by Claude Code at the owner's request, 2026-12-01)
+1. Before Task 1 the app and the benchmark shared one file, `storage/llm.sqlite`, which holds the
+   benchmark's saved model answers (538 rows from earlier phases' live runs) and the daily
+   request counter. Had "delete a document" cleared that shared cache, those saved answers would
+   have been wiped: reproducing earlier results would cost real requests again and the cached
+   numbers in dry runs would no longer hold. The app now writes to `appdata/llm_cache.sqlite`,
+   and `clear_cache()` refuses the shared file (`CacheScopeError`). The live quick check proved
+   the separation: its 16 answers went into the app's own cache (16 rows), the benchmark cache
+   stayed at 538 rows, and the `evidence_hash.py` digest of the cache rows was identical before
+   and after.
+2. The deadline is checked only between steps (after relevance, the support check and the
+   usefulness check), never inside a model call. One call can itself be retried (default 3
+   retries, so 4 attempts of up to 60 s each, plus about 35 s of backoff) and can wait for the
+   rate limit first; between two checks there are up to two calls, so a question can pass 180 s
+   by up to two calls' retry budgets. A hard limit would need the question's deadline passed into
+   the model client so retries, backoff and rate waits stop when time is up (a design change: the
+   client has no per-question deadline and the graph is compiled once and shared). The UI waits
+   360 s because a question streams one event per step, so its wait is a gap between two events,
+   not a total; the slowest step is one retried call (4 x 60 s + about 35 s backoff + up to 60 s
+   rate wait, about 335 s), and a test computes this from the settings.
+3. They are the same maximum counted two ways. A quick check makes at most 1 + 3 x 20 = 61
+   calls. In the app a failed call is retried up to 3 times and every attempt is a request
+   (D-026), so each call can be sent 4 times: 61 x 4 = 244. The live script requires
+   `SELFRAG_MAX_LLM_RETRIES=0` (stop at the first failure, never retry into an outage), so calls
+   equal requests: 61 (typically about 16; the owner's run used exactly 16). The script refuses a
+   cap below 61 because a question cannot be cut off mid-way by a smaller cap: it runs up to its
+   own 20-call limit, so a lower cap would be a promise the run could not keep. The cap is a budget
+   guard (at least 61 and within today's budget), and the capped graph refuses to start a new
+   question once the cap is reached.
