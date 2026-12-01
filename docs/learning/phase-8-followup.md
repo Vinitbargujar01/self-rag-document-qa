@@ -42,6 +42,11 @@ A context variable set by the caller before `graph.stream` or `graph.invoke` rea
 - `app/chat.py`: if the finished answer cites a document that no longer exists (deleted while the question ran, after the delete's chat cleanup), the exchange is **not stored**, the conversation counts one removed answer, and the reply is still returned without a message id.
 - Tests: a failing cleanup leaves the document and a retry succeeds; an unknown id removes nothing; a document deleted mid-question is not stored; normal answers are stored as before. Five parts mutation-checked.
 
+### Task 6 (offline, 0 requests): the UI and the quick check's concurrency
+- `app/ui/streamlit_app.py`: `save_feedback(client, message_id, key, previous)` puts the thumbs control back to the stored value when the save fails (the "could not save" toast stays), so the page never shows a thumb that was not saved. A quick check that returns no rows now shows "No test questions could be written for this document." instead of nothing.
+- `app/wiring.py` + `app/api/main.py`: `AppServices.quick_check_running` (a set with a lock). `POST /documents/{id}/quick-check` answers **409 "A quick check of this document is already running."** while one runs for that document and always releases the flag (also after an error); another document is not blocked. A double click or a second browser tab can no longer spend the 61 requests twice.
+- Tests: failed save restores the control; no rows says so; second check refused with nothing sent; the flag is released after an error and after a normal run; another document is not blocked. Five parts mutation-checked.
+
 ## Group B: twelve of the nineteen Minor findings
 (filled in as the tasks are done)
 

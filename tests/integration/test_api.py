@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import time
 
 import pytest
@@ -336,3 +337,44 @@ def test_an_unknown_document_is_not_found(api) -> None:
     assert client.get("/documents/nope/quick-check-estimate").status_code == 404
     assert client.post("/documents/nope/quick-check").status_code == 404
     assert backend.keys_used == []
+
+
+# ------------------------------------------- Phase 8 follow-up Task 6 (D-076): one at a time
+
+
+def test_a_second_quick_check_of_the_same_document_is_refused_while_one_runs(api) -> None:
+    client, services, backend = api
+    cid, doc_id = summarized_document(client)
+    services.quick_check_running.add(doc_id)  # one is running
+    sent = len(backend.keys_used)
+    res = client.post(f"/documents/{doc_id}/quick-check")
+    assert res.status_code == 409
+    assert res.json()["detail"] == "A quick check of this document is already running."
+    assert len(backend.keys_used) == sent  # nothing was sent
+
+
+def test_the_flag_is_released_after_an_error(api, monkeypatch) -> None:
+    client, services, _ = api
+    cid, doc_id = summarized_document(client)
+
+    def boom(**kwargs):
+        raise RuntimeError("provider down")
+
+    monkeypatch.setattr("app.api.main.run_quick_check", boom)
+    with contextlib.suppress(RuntimeError):  # the test client re-raises server errors
+        client.post(f"/documents/{doc_id}/quick-check")
+    assert doc_id not in services.quick_check_running
+
+
+def test_the_flag_is_released_after_a_normal_run(api) -> None:
+    client, services, _ = api
+    cid, doc_id = summarized_document(client)
+    assert client.post(f"/documents/{doc_id}/quick-check").status_code == 200
+    assert services.quick_check_running == set()
+
+
+def test_a_quick_check_of_another_document_is_not_blocked(api) -> None:
+    client, services, _ = api
+    cid, doc_id = summarized_document(client)
+    services.quick_check_running.add("some-other-document")
+    assert client.post(f"/documents/{doc_id}/quick-check").status_code == 200

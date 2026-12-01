@@ -9,8 +9,9 @@ the chat service. Startup sends no request.
 from __future__ import annotations
 
 import logging
+import threading
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.chat import ChatService
@@ -89,6 +90,9 @@ class AppServices:
     graph: object
     chats: ChatService
     context: ContextBuilder
+    # Documents whose quick check is running now, so a second one is refused (D-076).
+    quick_check_running: set[str] = field(default_factory=set)
+    quick_check_lock: threading.Lock = field(default_factory=threading.Lock)
 
     def delete_document(self, owner_id: str, document_id: str) -> dict:
         """Delete a document and everything the app kept about it (rule 21, D-075): the file,

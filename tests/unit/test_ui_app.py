@@ -745,3 +745,28 @@ def test_a_failed_quick_check_shows_the_plain_message() -> None:
     at = run(Failing())
     quick_button(at)[0].click().run()
     assert "Google is busy right now" in texts(at)
+
+
+# ------------------------------------------- Phase 8 follow-up Task 6 (D-076): UI details
+
+
+def test_a_failed_feedback_save_puts_the_control_back() -> None:
+    class Failing(FeedbackClient):
+        def set_feedback(self, message_id, value):
+            raise ApiError(503, "ProviderUnavailableError", "down", None)
+
+    at = run(Failing("up"))
+    assert at.feedback[0].value == 1
+    at.feedback[0].set_value(0).run()  # the save fails
+    assert at.feedback[0].value == 1  # back to what is stored, not a thumb that was never saved
+    assert "Could not save your feedback" in " ".join(t.value for t in at.toast)
+
+
+def test_a_quick_check_with_no_rows_says_so() -> None:
+    class Empty(QuickCheckClient):
+        def quick_check(self, doc_id):
+            return {"rows": []}
+
+    at = run(Empty())
+    quick_button(at)[0].click().run()
+    assert "No test questions could be written" in texts(at)
