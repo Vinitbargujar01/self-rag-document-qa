@@ -258,9 +258,9 @@ class IngestionService:
         self._set_job(document_id, status="running", attempts=job["attempts"] + 1, error=None)
         self._set_doc(document_id, status="processing", error=None)
         step = job["step"]
-        report = json.loads(doc["parse_report"] or "{}")
-        owner, cid = doc["owner_id"], doc["collection_id"]
-        try:
+        try:  # everything from here on ends the job as done or failed, never stuck (D-075)
+            report = json.loads(doc["parse_report"] or "{}")
+            owner, cid = doc["owner_id"], doc["collection_id"]
             if STEPS.index(step) < STEPS.index("chunked"):
                 chunks, title = self._step_parse_chunk(doc, report)
                 step = self._done(document_id, "chunked")
