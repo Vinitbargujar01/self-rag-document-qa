@@ -122,7 +122,7 @@ def arm_deps(
 
 ANSWERS = "answers.jsonl"
 JUDGED = "judged.jsonl"
-JUDGED_JUDGE1_TRAPS = "judged_judge1_traps.jsonl"
+JUDGED_REPLACED_TRAPS = "judged_replaced_traps.jsonl"
 RETRIEVAL = "retrieval.jsonl"
 FAILURES = "failures.jsonl"
 
@@ -242,6 +242,13 @@ def run_arm_answers(
 # ---------------------------------------------------------- judge and retrieval stages
 
 
+def trap_judge_version(qtype: str, should_refuse: bool) -> str:
+    """The judge prompt a question gets (D-071): judge-3 for a trap whose right answer is not a
+    refusal; judge-1 for everything else. T02 (a refusal) stays on judge-1 because judge-3
+    graded its correct refusal as incorrect."""
+    return "judge-3" if qtype == "trap" and not should_refuse else "judge-1"
+
+
 def run_arm_judge(
     questions: list[GoldenQuestion],
     *,
@@ -253,14 +260,15 @@ def run_arm_judge(
     summary_snapshot: Callable[[], object] | None = None,
 ):
     """judge-1 (the naive baseline's judge, D-038) on the arm's answers; judge-3 for trap
-    questions (D-071)."""
+    questions that are not refusals (D-071)."""
     from app.prompts import JUDGE3_VERSION, JUDGE_VERSION
     from eval.baseline_run import run_judge
     from eval.judge import judge3_messages, judge_messages
 
     def judge_for(q: GoldenQuestion):
-        return (judge3_messages, JUDGE3_VERSION) if q.type == "trap" else (
-            judge_messages, JUDGE_VERSION)  # fmt: skip
+        if trap_judge_version(q.type, q.should_refuse) == JUDGE3_VERSION:
+            return judge3_messages, JUDGE3_VERSION
+        return judge_messages, JUDGE_VERSION
 
     results_dir = Path(results_dir)
     return run_judge(
@@ -272,22 +280,27 @@ def run_arm_judge(
 
 
 def reset_trap_verdicts(results_dir: Path, arm: Arm, *, dry_run: bool = False) -> list[str]:
-    """0 requests (D-071): move the judge-1 verdicts of trap questions into
-    `judged_judge1_traps.jsonl` so the next judge stage re-judges them with judge-3. The old
-    rows are kept, never deleted. Returns the ids moved; a second call moves nothing."""
+    """0 requests (D-071): move trap verdicts made with the wrong judge prompt into
+    `judged_replaced_traps.jsonl`, so the next judge stage re-judges them with the right one
+    (see `trap_judge_version`). The old rows are kept, never deleted. Returns the ids moved;
+    a second call moves nothing."""
     from eval.baseline_run import read_rows
 
     folder = Path(results_dir) / arm.name
     rows = read_rows(folder / JUDGED)
-    old = [r for r in rows if r["type"] == "trap" and r["prompt_version"] == "judge-1"]
+    old = [
+        r
+        for r in rows
+        if r["type"] == "trap"
+        and r["prompt_version"] != trap_judge_version(r["type"], r["should_refuse"])
+    ]
     if not old or dry_run:
         return [r["id"] for r in old]
-    aside = folder / JUDGED_JUDGE1_TRAPS
-    kept = read_rows(aside)
-    have = {r["id"] for r in kept}
+    aside = folder / JUDGED_REPLACED_TRAPS
+    have = {(r["id"], r["prompt_version"]) for r in read_rows(aside)}
     with aside.open("a") as fh:
         for r in old:
-            if r["id"] not in have:
+            if (r["id"], r["prompt_version"]) not in have:
                 fh.write(json.dumps(r) + "\n")
     keep = [r for r in rows if r not in old]
     (folder / JUDGED).write_text("".join(json.dumps(r) + "\n" for r in keep))

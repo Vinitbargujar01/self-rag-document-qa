@@ -462,40 +462,50 @@ def test_report_prints_waits_and_held_back_counts_per_type() -> None:  # finding
 from eval.phase7 import reset_trap_verdicts  # noqa: E402
 
 TQ = GOLDEN[0].model_copy(update={"id": "TQ", "type": "trap", "history": []})
+TR = GOLDEN[0].model_copy(  # a trap whose right answer is a refusal (T02): judge-3 graded it wrong
+    update={"id": "TR", "type": "trap", "should_refuse": True, "history": []}
+)
 
 
 def judged_rows(tmp_path, name="judged.jsonl"):
     return read_rows(tmp_path / "selfrag_full" / name)
 
 
-def test_judge_uses_judge_3_for_traps_and_judge_1_for_the_rest(answer_llm, tmp_path) -> None:
-    answers(answer_llm, tmp_path, [Q1, TQ])
+def test_judge_uses_judge_3_only_for_traps_that_are_not_refusals(answer_llm, tmp_path) -> None:
+    answers(answer_llm, tmp_path, [Q1, TQ, TR])
     llm, backend = answer_llm(FakeAnswerBackend(), llm_cache_enabled=False)
-    run_arm_judge([Q1, TQ], arm=ARMS["selfrag_full"], llm=llm, results_dir=tmp_path,
+    run_arm_judge([Q1, TQ, TR], arm=ARMS["selfrag_full"], llm=llm, results_dir=tmp_path,
                   max_requests=10)  # fmt: skip
     versions = {r["id"]: r["prompt_version"] for r in judged_rows(tmp_path)}
-    assert versions == {"Q1": "judge-1", "TQ": "judge-3"}
+    assert versions == {"Q1": "judge-1", "TQ": "judge-3", "TR": "judge-1"}
 
 
-def test_reset_moves_only_judge_1_trap_rows_aside_and_is_repeatable(tmp_path) -> None:
+def test_reset_moves_only_trap_rows_with_the_wrong_judge_and_is_repeatable(tmp_path) -> None:
+    import json
+
+    def row(i, typ, version, refuse=False):
+        return {"id": i, "type": typ, "prompt_version": version, "should_refuse": refuse,
+                "verdict": "correct"}  # fmt: skip
+
     folder = tmp_path / "selfrag_full"
     folder.mkdir()
     rows = [
-        {"id": "Q1", "type": "answerable", "prompt_version": "judge-1", "verdict": "correct"},
-        {"id": "TQ", "type": "trap", "prompt_version": "judge-1", "verdict": "correct"},
-        {"id": "T9", "type": "trap", "prompt_version": "judge-3", "verdict": "partial"},
+        row("Q1", "answerable", "judge-1"),
+        row("TQ", "trap", "judge-1"),  # should have judge-3: moved
+        row("T9", "trap", "judge-3"),  # right: stays
+        row("TR", "trap", "judge-3", refuse=True),  # should have judge-1: moved
+        row("TS", "trap", "judge-1", refuse=True),  # right: stays
     ]
-    import json
-
     (folder / "judged.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
-    assert reset_trap_verdicts(tmp_path, ARMS["selfrag_full"]) == ["TQ"]
-    assert [r["id"] for r in judged_rows(tmp_path)] == ["Q1", "T9"]
-    assert [r["id"] for r in judged_rows(tmp_path, "judged_judge1_traps.jsonl")] == ["TQ"]
+    assert reset_trap_verdicts(tmp_path, ARMS["selfrag_full"]) == ["TQ", "TR"]
+    assert [r["id"] for r in judged_rows(tmp_path)] == ["Q1", "T9", "TS"]
+    aside = "judged_replaced_traps.jsonl"
+    assert [r["id"] for r in judged_rows(tmp_path, aside)] == ["TQ", "TR"]
     assert reset_trap_verdicts(tmp_path, ARMS["selfrag_full"]) == []  # nothing left to move
-    assert [r["id"] for r in judged_rows(tmp_path, "judged_judge1_traps.jsonl")] == ["TQ"]
+    assert [r["id"] for r in judged_rows(tmp_path, aside)] == ["TQ", "TR"]
 
 
-def test_after_a_reset_only_the_traps_are_judged_again(answer_llm, tmp_path) -> None:
+def test_after_a_reset_only_the_moved_traps_are_judged_again(answer_llm, tmp_path) -> None:
     answers(answer_llm, tmp_path, [Q1, TQ])
     llm, backend = answer_llm(FakeAnswerBackend(), llm_cache_enabled=False)
     arm = ARMS["selfrag_full"]

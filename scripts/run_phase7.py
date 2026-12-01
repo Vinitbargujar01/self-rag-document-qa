@@ -46,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901 - one linear setup
 
         ids = reset_trap_verdicts(RESULTS, ARMS[args.arm], dry_run=args.dry_run)
         verb = "would move" if args.dry_run else "moved"
-        print(f"{args.arm}: {verb} {len(ids)} judge-1 trap verdicts aside: {', '.join(ids)}")
+        print(f"{args.arm}: {verb} {len(ids)} trap verdicts aside: {', '.join(ids)}")
         return 0
     from app.chat import lookup_from_records
     from app.config import get_settings
