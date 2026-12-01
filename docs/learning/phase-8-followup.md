@@ -47,6 +47,10 @@ A context variable set by the caller before `graph.stream` or `graph.invoke` rea
 - `app/wiring.py` + `app/api/main.py`: `AppServices.quick_check_running` (a set with a lock). `POST /documents/{id}/quick-check` answers **409 "A quick check of this document is already running."** while one runs for that document and always releases the flag (also after an error); another document is not blocked. A double click or a second browser tab can no longer spend the 61 requests twice.
 - Tests: failed save restores the control; no rows says so; second check refused with nothing sent; the flag is released after an error and after a normal run; another document is not blocked. Five parts mutation-checked.
 
+### Task 7 (offline, 0 requests): tests that do not depend on the environment
+- The quick-check tests (live-script and API) used values read from the settings, so an exported `SELFRAG_QUICK_CHECK_QUESTIONS` or `SELFRAG_MAX_LLM_CALLS_PER_QUESTION` changed what they expected: five of them failed with those two set. They now pin those values in one place (a `settings` fixture in the quick-check test file, the `api` fixture in the API test file, `settings_with` for the rest), and the two UI wait tests read the field defaults, not the environment. Run with the variables exported, all 124 tests in the three files still pass.
+- A new API test replaces the graph with one that answers `verified` and asserts the three outcomes are exactly `["answered", "answered", "answered"]` (it fails if the graph says `not_found`). The `"Traceback" not in stderr` line in the start-up test is gone: it could not fail, and the exact one-line message is asserted already.
+
 ## Group B: twelve of the nineteen Minor findings
 (filled in as the tasks are done)
 

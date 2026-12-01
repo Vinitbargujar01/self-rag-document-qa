@@ -16,7 +16,11 @@ TXT = "px114_maintenance_log.txt"
 
 @pytest.fixture
 def api(settings, tokenizer):
-    return build_client(settings, tokenizer)
+    # the quick-check values are pinned so an exported SELFRAG_* variable cannot change them
+    pinned = settings.model_copy(
+        update={"quick_check_questions": 3, "max_llm_calls_per_question": 20}
+    )
+    return build_client(pinned, tokenizer)
 
 
 def upload(client, cid, name=TXT, data=None):
@@ -221,7 +225,7 @@ def test_upload_at_the_limit_is_accepted_and_one_byte_over_is_refused(settings, 
     assert over.status_code == 413 and "4096" in over.json()["detail"]
 
 
-def test_start_up_without_local_models_exits_with_one_line(settings, monkeypatch, capsys) -> None:
+def test_start_up_without_local_models_exits_with_one_line(settings, monkeypatch) -> None:
     import app.api.main as main
 
     missing = settings.model_copy(update={"embedding_model": "selfrag-test/not-a-cached-model"})
@@ -235,7 +239,6 @@ def test_start_up_without_local_models_exits_with_one_line(settings, monkeypatch
     with pytest.raises(SystemExit) as info:
         main.create_from_env()
     assert str(info.value) == "Local models are missing. Run: uv run python scripts/fetch_models.py"
-    assert "Traceback" not in capsys.readouterr().err
 
 
 # ------------------------------------------- Phase 8 Task 9 (D-075): feedback on answers
@@ -299,6 +302,21 @@ def test_quick_check_estimate_and_run(api) -> None:
     assert [r["question"] for r in rows] == ["Which documents are here?", "What is in the log?",
                                              "How long is the summary?"]  # fmt: skip
     assert all(r["outcome"] in {"answered", "partly answered", "not found", "error"} for r in rows)
+
+
+def test_quick_check_outcomes_are_exactly_answered_with_a_fake_graph(api) -> None:
+    """The real graph's outcomes depend on the fake model; with a graph that answers `verified`
+    every row must be "answered" (D-076)."""
+    client, services, _ = api
+    cid, doc_id = summarized_document(client)
+
+    class Verified:
+        def invoke(self, state):
+            return {**state, "answer_kind": "verified", "answer": "An answer."}
+
+    services.graph = Verified()
+    rows = client.post(f"/documents/{doc_id}/quick-check").json()["rows"]
+    assert [r["outcome"] for r in rows] == ["answered"] * 3
 
 
 def test_quick_check_writes_no_conversation(api) -> None:

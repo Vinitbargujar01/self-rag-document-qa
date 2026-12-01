@@ -115,11 +115,21 @@ def run(answer_llm, graph, questions=("Q1?", "Q2?", "Q3?"), **kw):
     return run_quick_check(**{**args, **kw}), backend
 
 
+PINNED = {"quick_check_questions": 3, "max_llm_calls_per_question": 20}  # what the tests assume
+
+
 def settings_with(**update):
     from app.config import get_settings
 
-    base = {"quick_check_questions": 3, "max_llm_calls_per_question": 20, "max_llm_retries": 3}
+    base = {**PINNED, "max_llm_retries": 3}
     return get_settings().model_copy(update={**base, **update})  # explicit: env-proof
+
+
+@pytest.fixture
+def settings(settings):
+    """The shared settings with the quick-check values pinned, so an exported SELFRAG_*
+    variable cannot change what these tests expect (D-076)."""
+    return settings.model_copy(update=PINNED)
 
 
 def test_estimate_is_61_and_16_whatever_the_retry_setting() -> None:
@@ -281,20 +291,16 @@ def test_an_unknown_document_or_collection_is_reported_plainly(settings, tokeniz
      ({"has_key": False}, "no API key")],
 )  # fmt: skip
 def test_a_live_run_is_refused_unless_every_condition_holds(kw, fragment) -> None:
-    from app.config import get_settings
-
     base = {"retries": 0, "max_requests": 61, "used": 45, "has_key": True}
     args = {**base, **kw}
-    settings = get_settings().model_copy(update={"max_llm_retries": args["retries"]})
+    settings = settings_with(max_llm_retries=args["retries"])
     with pytest.raises(ValueError, match=fragment):
         demo.check_live_allowed(settings, args["max_requests"], requests_today=args["used"],
                                 budget=450, has_key=args["has_key"])  # fmt: skip
 
 
 def test_a_live_run_with_every_condition_met_is_allowed() -> None:
-    from app.config import get_settings
-
-    settings = get_settings().model_copy(update={"max_llm_retries": 0})
+    settings = settings_with(max_llm_retries=0)
     demo.check_live_allowed(settings, 61, requests_today=45, budget=450, has_key=True)
 
 

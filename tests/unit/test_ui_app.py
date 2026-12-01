@@ -606,10 +606,10 @@ def test_ui_waits_longer_than_the_slowest_gap_between_two_events() -> None:
     events, not a total. With the call policy (D-076) a step stops starting retries once the
     question's time is up, so the slowest step runs at most to the limit plus one attempt that was
     already in flight plus a rate-limit wait that was already under way."""
-    from app.config import get_settings
+    from app.config import Settings
     from app.ui.client import QUESTION_TIMEOUT
 
-    s = get_settings()
+    s = Settings.model_construct()  # the field defaults, never an exported SELFRAG_* value
     rate_wait = 60.0  # the limiter holds a call back for at most one minute window
     slowest_gap = s.question_time_limit_seconds + s.llm_timeout_seconds + rate_wait
     assert slowest_gap <= QUESTION_TIMEOUT
@@ -618,10 +618,10 @@ def test_ui_waits_longer_than_the_slowest_gap_between_two_events() -> None:
 def test_quick_check_timeout_covers_writing_plus_bounded_questions() -> None:
     """One request that returns when everything is done: the writing call (no retries: one
     attempt and a rate wait) plus each question at its limit plus the same one-attempt overrun."""
-    from app.config import get_settings
+    from app.config import Settings
     from app.ui.client import QUICK_CHECK_TIMEOUT
 
-    s = get_settings()
+    s = Settings.model_construct()  # the field defaults, never an exported SELFRAG_* value
     rate_wait = 60.0
     writing = s.llm_timeout_seconds + rate_wait
     per_question = s.question_time_limit_seconds + s.llm_timeout_seconds + rate_wait
