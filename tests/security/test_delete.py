@@ -251,3 +251,26 @@ def test_an_answer_stored_while_the_delete_waits_is_removed_too(settings, tokeni
     result = services.delete_document("local", doc_id)
     assert result["answers_removed"] == 1
     assert client.get(f"/conversations/{conv}/messages").json() == []
+
+
+def test_delete_scrubs_the_file_name_from_titles_and_condensed_questions(settings, tokenizer):
+    """Review of Phase 8, minor: a conversation title or a rewritten question that names the
+    deleted file would keep a trace of it (rule 21). Other collections are left alone."""
+    client, services, _ = build_client(settings, tokenizer)
+    cid, doc_id = ready_document(client)
+    other = client.post("/collections", json={"name": "other"}).json()["id"]
+    store = services.chats.store
+    conv = store.create_conversation("local", cid, "About px114_maintenance_log.txt")
+    keep = store.create_conversation("local", other, "About px114_maintenance_log.txt")
+    store.add_exchange("local", conv, Turn("user", "and then?",
+                       standalone_question="What does PX114_Maintenance_Log.txt say next?"),
+                       Turn("assistant", "hi", answer_kind=None))  # fmt: skip
+    assert client.delete(f"/documents/{doc_id}").status_code == 200
+    titles = {c["id"]: c["title"] for c in client.get(f"/collections/{cid}/conversations").json()}
+    assert "px114" not in titles[conv].lower() and titles[conv] == "About a deleted file"
+    other_titles = client.get(f"/collections/{other}/conversations").json()
+    assert other_titles[0]["title"] == "About px114_maintenance_log.txt"  # another collection
+    turns = store.turns("local", conv)
+    assert "px114" not in (turns[0].standalone_question or "").lower()
+    assert turns[0].content == "and then?"  # the user's own words are untouched
+    assert keep

@@ -340,6 +340,8 @@ def test_time_up_after_verification_keeps_what_was_verified(make) -> None:
     reply = service.ask("u1", conv, "What does warning W-12 mean?")
     assert reply.answer_kind == "partial" and GOOD.text in reply.answer
     assert reply.citations and "time limit reached" in reply.trace[-1]["reason"]
+    # every statement passed the support check; the answer says only the last check is missing
+    assert "supported by the documents" in reply.answer and "usefulness check" in reply.answer
 
 
 # ------------------------------------------- Phase 8 follow-up Task 2 (D-076): the call policy
@@ -419,13 +421,8 @@ def test_per_chunk_grading_threads_see_the_policy(make) -> None:
     assert seen == [0]  # one chunk, graded in a worker thread, under the policy
 
 
-def test_the_policy_does_not_leak_out_of_a_question(make) -> None:
-    from app.llm import current_call_policy
-
-    service, store, script, clock = timed(make, step=10.0)
-    conv = service.start("u1", "c1", "q")
-    service.ask("u1", conv, "What does warning W-12 mean?")
-    assert current_call_policy() is None
+# (a leak test lives in tests/unit/test_call_policy.py: LangGraph runs each node in a copy of
+# the context, so a leak could not be seen from here)
 
 
 # ------------------------------------------- Phase 8 follow-up Task 5 (D-076): a deleted source
@@ -459,3 +456,21 @@ def test_an_answer_citing_existing_documents_is_stored_as_before(make) -> None:
     reply = service.ask("u1", conv, "What does warning W-12 mean?")
     assert reply.message_id is not None and len(store.turns("u1", conv)) == 2
     assert store.conversation("u1", conv)["removed_answers"] == 0
+
+
+def test_a_node_refused_after_sending_requests_still_counts_them(make) -> None:
+    """Final review Minor 4: condense ran (1 call), then the time limit stopped the analysis. The
+    reply counts the call that was made and the trace says where time ran out."""
+    from app.graph.state import initial_state
+
+    service, store, script, clock = timed(make, step=181.0)
+    history = [("user", "What is W-12?"), ("assistant", "A seal warning.")]
+    state = initial_state("How is it fixed?", owner_id="u1", collection_id="c1",
+                          chat_history=history, deadline_at=clock() + 180.0,
+                          time_limit_s=180.0)  # fmt: skip
+    out = service.graph.invoke(state)
+    assert out["answer_kind"] == "timeout"
+    assert script.calls == ["CondenseDecision"]  # analysis was refused: nothing more was sent
+    assert out["llm_calls"] == 1
+    stopped = [e for e in out["trace"] if e["decision"] == "time_up"]
+    assert stopped and stopped[0]["node"] == "analyze_query"  # the first step that ran out of time

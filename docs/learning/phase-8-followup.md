@@ -60,12 +60,28 @@ Before: a question could pass its 180 s limit by two calls' whole retry budgets 
 ## The final review
 One fresh review (most capable model, read-only) of the whole follow-up diff. Review Focus 1 to 5 all held. One Important finding, fixed test first: the new delete order let an answer stored **while the delete waited for the document's lock** (a running summary) survive the delete; the chat cleanup now runs a second time after the document is gone (`test_an_answer_stored_while_the_delete_waits_is_removed_too`, red then green, mutation-checked).
 
-## Findings still recorded (not fixed)
-From the Phase 8 reviews (7): ready-only filter after top-k; conversation titles and trace wording after a delete; two clocks that must be one source; cache rows from a delete during a running question; error rows without friendly hints; the "partly verified" label after time is up; `CappedGraph` never triggering.
-From this follow-up's review (6 Minor): a provider 503 near the deadline is shown as "took too long" and the breaker stays closed; with 0 retries one 503 in a quick check opens the circuit breaker for 300 s so chat is refused for 5 minutes (a product decision to confirm); work done in a node refused part-way is missing from `llm_calls` and the trace (the usage counter is right); in `per_chunk` grading one step can pass the 300 s the UI wait assumes (default `batched` mode is not affected); one leak test may pass without the reset (the unit test covers it); a whole delete can still slip in between the citation check and the store.
+## Round 2: the open findings, fixed (owner: "first fix all the issues")
+After the first closing commit the owner asked for the remaining findings to be fixed. Test first, each mutation-checked:
+- **A 503 near the deadline** now reports Google's own status (a rate-limited error with the provider's text) instead of "took too long".
+- **The circuit breaker** opens only after the setting's whole retry budget (4 attempts). A retry cut short by the deadline, or the quick check's single attempt, leaves it closed, so one 503 in a quick check no longer blocks chat for 5 minutes.
+- **Rate wait:** the deadline is checked again after the rate-limit wait, so a queued call does not start after time is up.
+- **A refused node keeps its count:** `call_policy` yields a tally of the calls finished inside it; a node stopped part-way returns `llm_calls` including them and a `time_up` trace entry.
+- **Store-time race:** the check "does every cited document still exist" and the insert are one transaction (`add_exchange_if_sources_exist`).
+- **Cache rows from a delete during a running question:** `clear_cache` bumps an epoch; a call that started before it does not write its answer to the cache afterwards.
+- **Ready-only filter after top-k:** the ready documents are passed into the vector and keyword searches, so a processing document no longer takes places in the top k.
+- **Titles and rewritten questions** that name a deleted file now say "a deleted file" (only in that collection; the user's own words are not changed).
+- **"Partly verified" after a time-up:** when every statement was fully supported and only the usefulness check was missing, the answer says so in one added sentence (the kind stays "partial": no spec change).
+- **One clock:** `build_app_services(clock=...)` hands the same clock to the graph and the chat service.
+- **Error rows** in the quick check carry a plain `hint` (Google busy, daily limit, key refused, other) shown above the raw text; the 409 "already running" text no longer ends with "..".
+- **Tests:** the vacuous leak test in the chat integration file is removed (LangGraph runs each node in a copy of the context, so a leak cannot be seen from there; the unit test covers the reset).
+
+## Still open, on purpose
+- **`appdata/server.log`** can keep a deleted file's name in a log line. The log is a local file of the owner's own machine, never served; scrubbing logs after the fact is not attempted.
+- **A quick check and a chat question at the same time** are not stopped: each is bounded by its own limits and the daily budget guard. Two quick checks of one document are stopped (409).
+- **`CappedGraph`** never triggers in a real run: the cap must cover a whole question's call limit, so a started question cannot pass it. It is a second guard, covered by a unit test; this is by design, not a defect.
 
 ## Results
-Offline, 0 Gemini requests for the whole follow-up. Full suite 1480 passed, 2 deselected (1455 at the start). Lint, format and spec check clean; evidence digests equal "Evidence before".
+Offline, 0 Gemini requests for the whole follow-up. Full suite 1491 passed, 2 deselected (1455 at the start). Lint, format and spec check clean; evidence digests equal "Evidence before".
 
 ## Checkpoint questions
 1. Why is the call policy set inside each graph node's own call, not once when the question starts?

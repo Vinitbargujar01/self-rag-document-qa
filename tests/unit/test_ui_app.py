@@ -770,3 +770,24 @@ def test_a_quick_check_with_no_rows_says_so() -> None:
     at = run(Empty())
     quick_button(at)[0].click().run()
     assert "No test questions could be written" in texts(at)
+
+
+def test_an_error_row_shows_its_hint_first() -> None:
+    class Errored(QuickCheckClient):
+        def quick_check(self, doc_id):
+            return {"rows": [{"question": "Q?", "outcome": "error",
+                              "answer": "RateLimitedError: 503 UNAVAILABLE",
+                              "hint": "Google is busy right now. Try again in a few minutes.",
+                              "citations": []}]}  # fmt: skip
+
+    at = run(Errored())
+    quick_button(at)[0].click().run()
+    assert "Google is busy right now" in texts(at)
+
+
+def test_a_running_quick_check_conflict_is_shown_as_is() -> None:
+    """The server's 409 text is already a whole sentence; it is not the "question" conflict."""
+    from app.ui.streamlit_app import hint
+
+    err = ApiError(409, "Conflict", "A quick check of this document is already running.", None)
+    assert hint(err) == "A quick check of this document is already running. Wait for it to finish."

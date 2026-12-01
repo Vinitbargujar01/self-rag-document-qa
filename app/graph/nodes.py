@@ -1082,6 +1082,10 @@ def rewrite_question(state: GraphState, *, llm: LLMClient) -> dict:
 
 # --------------------------------------------------------------------------- fallback
 
+TIME_UP_NOTE = (
+    "Time ran out before the usefulness check. Every statement above is supported by the "
+    "documents; the check that the answer fully addresses the question did not run."
+)
 NOT_FOUND = "The documents in this collection do not answer this question. Searched for: {queries}."
 TOO_SLOW = (
     "This question took longer than the time limit ({seconds} s), and nothing was verified in "
@@ -1118,6 +1122,10 @@ def fallback(
         reason = f"{count(len(verified), 'verified statement')} shown"
         if out_of_time:
             reason = f"time limit reached; {reason}"
+            if state.get("verified_outcome") == "fully_supported":
+                answer = (
+                    f"{answer}\n\n{TIME_UP_NOTE}"  # not "partly" supported: only IsUSE is missing
+                )
     else:
         tried = list(dict.fromkeys(state.get("queries_tried") or [asked(state)]))
         answer = NOT_FOUND.format(queries="; ".join(f'"{q}"' for q in tried))

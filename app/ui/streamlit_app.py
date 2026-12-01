@@ -105,6 +105,8 @@ def hint(err: ApiError) -> str:
         return "Add an API key in the sidebar to ask questions or make summaries."
     if err.status == 409 and "summary" in err.message.lower():
         return err.message
+    if err.status == 409 and "quick check" in err.message.lower():
+        return f"{err.message} Wait for it to finish."
     if err.status == 409:
         return f"{err.message}. Wait for the running question to finish, then try again."
     if err.status == 429:
@@ -390,6 +392,8 @@ def quick_check_panel(client, doc: dict, has_key: bool) -> None:
     for row in rows or []:
         st.markdown(f"{OUTCOME_ICONS.get(row['outcome'], ':material/help:')} "
                     f"**{row['outcome']}** — {plain(row['question'])}")  # fmt: skip
+        if row.get("hint"):
+            st.caption(plain(row["hint"]))
         st.caption(plain(row["answer"]))
 
 

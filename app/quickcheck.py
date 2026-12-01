@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Callable
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 
 from pydantic import BaseModel, Field
 
@@ -17,7 +17,15 @@ from app.chat import ChunkLookup, citations_from
 from app.config import Settings
 from app.graph.state import initial_state
 from app.keys import redact
-from app.llm import CallPolicy, LLMClient, Messages, call_policy
+from app.llm import (
+    BudgetExceededError,
+    CallPolicy,
+    LLMClient,
+    Messages,
+    ProviderRequestError,
+    RateLimitedError,
+    call_policy,
+)
 from app.prompts import (
     QUICKCHECK_SYSTEM,
     QUICKCHECK_USER,
@@ -80,6 +88,19 @@ class QuickCheckRow(TypedDict):
     outcome: Outcome
     answer: str
     citations: list[dict]
+    hint: NotRequired[str]  # an error row: what happened and what to do, in plain words
+
+
+def error_hint(exc: Exception) -> str:
+    """A plain sentence for a failed question (the raw text stays in `answer`)."""
+    if isinstance(exc, BudgetExceededError):
+        return ("This key has reached its daily limit (it resets at midnight Pacific time). "
+                "Change the key in the sidebar or try again tomorrow.")  # fmt: skip
+    if isinstance(exc, RateLimitedError):
+        return "Google is busy right now. Try again in a few minutes."
+    if isinstance(exc, ProviderRequestError):
+        return "Google refused the request with this key. Check the key in the sidebar."
+    return "The question could not be answered. Try again in a few minutes."
 
 
 # answer_kind of the pipeline -> what the user sees. A timeout is shown as an error (its answer
@@ -139,7 +160,7 @@ def run_quick_check(
         except Exception as exc:  # noqa: BLE001 - shown as a row, never as a stack trace
             message = f"{type(exc).__name__}: {redact(str(exc))}"[:300]
             rows.append({"question": question, "outcome": "error", "answer": message,
-                         "citations": []})  # fmt: skip
+                         "citations": [], "hint": error_hint(exc)})  # fmt: skip
             break
         outcome = OUTCOMES.get(out.get("answer_kind"), "not found")
         rows.append(

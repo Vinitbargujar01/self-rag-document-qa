@@ -379,3 +379,24 @@ def test_the_script_prints_text_a_console_cannot_encode(settings, tokenizer, mon
     rc = demo.main(["--document", "caf\u00e9 \u2192.txt", "--collection", "mine", "--dry-run"],
                    services=services)  # fmt: skip
     assert rc == 0
+
+
+def test_an_error_row_carries_a_friendly_hint(answer_llm) -> None:
+    """Review of groups 8.2 and 8.3, minor: error rows had only the raw error text."""
+    from app.llm import BudgetExceededError, ProviderRequestError, RateLimitedError
+
+    cases = [
+        (RateLimitedError("m: 503 UNAVAILABLE (gave up after 1 attempts)"), "Google is busy"),
+        (BudgetExceededError("daily budget reached"), "daily limit"),
+        (ProviderRequestError("403 PERMISSION_DENIED", 403), "refused the request"),
+        (RuntimeError("something odd"), "Try again"),
+    ]
+    for error, fragment in cases:
+
+        class Boom:
+            def invoke(self, state, error=error):
+                raise error
+
+        rows, _ = run(answer_llm, Boom())
+        assert rows[0]["outcome"] == "error" and fragment in rows[0]["hint"]
+        assert error.args[0][:10] in rows[0]["answer"]  # the raw text is still there for the log

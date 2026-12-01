@@ -48,7 +48,7 @@ from app.graph.routing import (
     route_after_is_sup,
     route_after_is_use,
 )
-from app.graph.state import GraphState, policy_from_state
+from app.graph.state import GraphState, TraceEntry, policy_from_state
 from app.llm import DeadlineReachedError, LLMClient, call_policy
 from app.retrieval.context import ContextBuilder
 from app.retrieval.overview import OverviewPaths
@@ -102,11 +102,23 @@ def build_graph(
         fallback, which shows what was verified or says it took too long."""
 
         def run(state: GraphState) -> dict:
-            with call_policy(policy_from_state(state, deps.clock)):
+            start = time.perf_counter()
+            with call_policy(policy_from_state(state, deps.clock)) as tally:
                 try:
                     return fn(state)
                 except DeadlineReachedError:
-                    return {}
+                    # The step was stopped by the time limit. What it had already sent still
+                    # counts, and the trace says where time ran out (D-076).
+                    entry = TraceEntry(
+                        node=name, decision="time_up", duration_ms=round(
+                            (time.perf_counter() - start) * 1000, 1),
+                        reason="the question's time limit was reached during this step",
+                        tokens=0, cost=0.0, cached=False, waited_s=0.0,
+                    )  # fmt: skip
+                    return {
+                        "llm_calls": state.get("llm_calls", 0) + tally.count,
+                        "trace": [entry],
+                    }
 
         g.add_node(name, run)
 

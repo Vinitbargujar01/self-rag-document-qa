@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -36,7 +38,14 @@ log = logging.getLogger(__name__)
 
 
 def graph_deps_from_settings(
-    settings: Settings, *, llm, retriever, list_documents, overview, context=None
+    settings: Settings,
+    *,
+    llm,
+    retriever,
+    list_documents,
+    overview,
+    context=None,
+    clock=time.monotonic,
 ) -> GraphDeps:
     """Every value from settings, as the closed runners use them (`eval/group3_demo.py`
     group3_deps); condensing goes on with the user's question on an error (D-064)."""
@@ -44,6 +53,7 @@ def graph_deps_from_settings(
         llm=llm,
         retriever=retriever,
         list_documents=list_documents,
+        clock=clock,
         k=settings.rerank_keep,
         grading_mode=settings.grading_mode,
         grading_workers=settings.max_llm_concurrency,
@@ -102,11 +112,13 @@ class AppServices:
         # The order lets a failed delete be run again (D-076): the ownership check first (an
         # unknown id removes nothing), then the chat cleanup, which is safe to repeat, and only
         # then the document itself. If the cleanup fails, the document is still there.
-        self.ingestion.collection_of(owner_id, document_id)
+        collection_id = self.ingestion.collection_of(owner_id, document_id)
+        file_name = self.ingestion.parse_report(owner_id, document_id)["file_name"]
         answers = self.chats.store.remove_answers_citing(owner_id, document_id)
         self.ingestion.delete_document(owner_id, document_id)  # may wait for a running summary
         # An answer that was stored during that wait still saw the document; remove it too.
         answers += self.chats.store.remove_answers_citing(owner_id, document_id)
+        self.chats.store.scrub_file_name(owner_id, collection_id, file_name)
         try:
             cleared = self.llm.clear_cache()
         except CacheScopeError:
@@ -130,6 +142,7 @@ def build_app_services(
     ingestion: IngestionService | None = None,
     llm: LLMClient | None = None,
     keys: ApiKeys | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> AppServices:
     settings = app_settings(settings)
     keys = keys or ApiKeys()
@@ -163,6 +176,7 @@ def build_app_services(
             list_documents=ingestion.list_documents,
             overview=overview,
             context=context,
+            clock=clock,
         )
     )
     chats = ChatService(
@@ -171,5 +185,6 @@ def build_app_services(
         settings,
         chunk_lookup(db_path),
         list_documents=ingestion.list_documents,
+        clock=clock,  # the same clock as the graph's (D-076)
     )
     return AppServices(settings, keys, llm, ingestion, retriever, graph, chats, context)

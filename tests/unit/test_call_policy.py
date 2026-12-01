@@ -57,29 +57,70 @@ def test_a_deadline_before_the_first_attempt_sends_nothing(settings) -> None:
     assert c.usage.requests_today(MODEL) == 0  # nothing was counted against the quota
 
 
-def test_a_deadline_during_backoff_stops_retrying(settings) -> None:
+def test_a_deadline_during_backoff_reports_the_providers_error(settings) -> None:
+    """Review Minor 2: a retry that cannot fit before the deadline is not a "too slow"; the
+    user sees what Google said (rule: report the provider's status)."""
     clock = FakeClock()
     deadline = clock.t + 6.0
     backend = always_503()
     c = client(settings, backend, clock)
     policy = CallPolicy(remaining_s=lambda: deadline - clock.time())
-    with call_policy(policy), pytest.raises(DeadlineReachedError):
+    with call_policy(policy), pytest.raises(RateLimitedError) as info:
         ask(c)
     assert backend.calls == 2  # one retry fitted in; the next backoff (8 s) would pass the deadline
     assert clock.t <= deadline  # and it did not sleep past the deadline
+    assert info.value.provider_error  # carries Google's own status text
 
 
-def test_a_deadline_stop_does_not_open_the_circuit_breaker(settings) -> None:
-    """A retry cut short is not a provider that gave up: the next question may still try."""
+def test_giving_up_early_does_not_open_the_circuit_breaker(settings) -> None:
+    """Review Minor 3: only the full retry budget of the setting opens the breaker. A retry cut
+    short by the deadline, or a quick check's single attempt, leaves it closed."""
+    for policy in (CallPolicy(max_retries=0), CallPolicy(remaining_s=lambda: 1.0)):
+        c = client(settings, always_503(), FakeClock(), llm_cache_enabled=False)
+        with call_policy(policy), pytest.raises(RateLimitedError):
+            ask(c)
+        backend2 = ScriptedBackend()
+        c.backend = backend2
+        assert ask(c)[0].value == "X" and backend2.calls == 1  # not blocked by a breaker
+
+
+def test_the_full_retry_budget_still_opens_the_circuit_breaker(settings) -> None:
+    c = client(settings, always_503(), FakeClock())
+    with pytest.raises(RateLimitedError):
+        ask(c)  # 4 attempts, the setting's whole budget
+    with pytest.raises(Exception, match="paused"):
+        ask(c)  # nothing is sent while the breaker is open
+
+
+def test_a_rate_wait_that_passes_the_deadline_sends_nothing(settings, monkeypatch) -> None:
+    """Review Minor 4: the deadline is checked again after the rate-limit wait."""
     clock = FakeClock()
+    deadline = clock.t + 50.0
     backend = always_503()
     c = client(settings, backend, clock)
-    policy = CallPolicy(remaining_s=lambda: 1.0 if backend.calls < 1 else 0.5)
+    monkeypatch.setattr(c, "_wait", lambda info, events: clock.sleep(100.0))
+    policy = CallPolicy(remaining_s=lambda: deadline - clock.time())
     with call_policy(policy), pytest.raises(DeadlineReachedError):
         ask(c)
-    backend2 = ScriptedBackend()
-    c.backend = backend2
-    assert ask(c)[0].value == "X" and backend2.calls == 1  # not blocked by a breaker
+    assert backend.calls == 0 and c.requests_sent == 0
+
+
+def test_a_cache_cleared_while_a_call_runs_does_not_get_that_call_written(
+    settings, tmp_path
+) -> None:
+    """Review of Phase 8, cache rows from a delete during a running question (D-076)."""
+    holder = {}
+
+    class ClearingBackend(ScriptedBackend):
+        def invoke_structured(self, *a, **k):
+            holder["client"].clear_cache()  # the owner deletes a document mid-call
+            return super().invoke_structured(*a, **k)
+
+    c = client(settings, ClearingBackend(), llm_cache_enabled=True,
+               llm_cache_path=tmp_path / "cache.sqlite")  # fmt: skip
+    holder["client"] = c
+    ask(c)
+    assert c.cache_store.clear_cache() == 0  # nothing was written for the call that overlapped
 
 
 def test_a_cached_answer_is_returned_after_the_deadline(settings) -> None:
@@ -117,3 +158,11 @@ def test_nested_policies_restore_the_outer_one() -> None:
             assert current_call_policy() is inner
         assert current_call_policy() is outer
     assert current_call_policy() is None
+
+
+def test_a_policy_block_counts_the_calls_made_inside_it(settings) -> None:
+    c = client(settings, ScriptedBackend(), llm_cache_enabled=True)
+    with call_policy(CallPolicy()) as tally:
+        ask(c)
+        ask(c)  # a cache hit counts as a call too
+    assert tally.count == 2

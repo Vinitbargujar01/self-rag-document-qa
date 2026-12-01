@@ -39,8 +39,11 @@ class LiveVectorRetriever:
             return []
         with closing(read_connection(self.db_path)) as con:
             chunks = load_chunks(con, owner_id, collection_id, ready_only=True)
+        scope = _ready_scope(chunks, doc_ids)
+        if not scope:
+            return []
         hits = self.vectors.query(
-            owner_id, collection_id, self.embedder.embed_query(query), k, document_ids=doc_ids
+            owner_id, collection_id, self.embedder.embed_query(query), k, document_ids=scope
         )
         return _records(hits, chunks, owner_id, collection_id)
 
@@ -54,8 +57,19 @@ class LiveKeywordRetriever:
             return []
         with closing(read_connection(self.db_path)) as con:
             chunks = load_chunks(con, owner_id, collection_id, ready_only=True)
-            hits = keyword_search(con, owner_id, collection_id, query, k, document_ids=doc_ids)
+            scope = _ready_scope(chunks, doc_ids)
+            if not scope:
+                return []
+            hits = keyword_search(con, owner_id, collection_id, query, k, document_ids=scope)
         return _records(hits, chunks, owner_id, collection_id)
+
+
+def _ready_scope(chunks, doc_ids) -> list[str]:
+    """The documents a search may use: the ready ones (the chunks passed in are ready-only),
+    narrowed to the selected ones. Passing this to the search itself means documents that are
+    still processing never take up places in the top k (D-076)."""
+    ready = sorted({c.document_id for c in chunks})
+    return ready if doc_ids is None else [d for d in ready if d in set(doc_ids)]
 
 
 def _records(hits, chunks, owner_id, collection_id) -> list[tuple[ChunkRecord, float]]:

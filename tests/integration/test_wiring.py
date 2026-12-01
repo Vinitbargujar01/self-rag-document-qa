@@ -148,3 +148,24 @@ def test_the_app_graph_gets_expansion_and_the_budget(app) -> None:
                                               middle.chunk_index + 1][: len(built)]  # fmt: skip
     assert len(built) >= 2 and all(c.owner_id == "local" for c in built)
     assert all(c.collection_id == cid for c in built)
+
+
+def test_the_graph_and_the_chat_service_share_one_clock(settings, tokenizer, monkeypatch) -> None:
+    """The deadline is set by the chat service and read by the graph's routers and the call
+    policy; two different clocks would make the limit meaningless (D-076)."""
+    import app.wiring as wiring
+
+    seen = []
+    real = wiring.build_graph
+    monkeypatch.setattr(wiring, "build_graph", lambda deps: (seen.append(deps), real(deps))[1])
+    s = settings.model_copy(update={"max_llm_retries": 0, "llm_cache_enabled": False})
+    keys = ApiKeys(env=lambda: None)
+    llm = LLMClient(s, UsageStore(s.storage_dir / "llm.sqlite"), ChatOnlyBackend(), FakeClock(),
+                    keys=keys)  # fmt: skip
+    ingestion = make_service(s, tokenizer, llm, auto_summarize=False)
+
+    def mine() -> float:
+        return 0.0
+
+    services = build_app_services(s, ingestion=ingestion, llm=llm, keys=keys, clock=mine)
+    assert services.chats.clock is mine and seen[0].clock is mine
