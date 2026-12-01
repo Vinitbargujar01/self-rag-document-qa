@@ -38,7 +38,10 @@ class CapReachedError(RuntimeError):
 
 
 class CappedGraph:
-    """Wraps the graph so no question starts once this run has sent `cap` requests."""
+    """Wraps the graph so no question starts once this run has sent `cap` requests. The cap
+    itself is guaranteed by the design (the cap must cover a whole question's call limit, so
+    a started question cannot pass it, see check_live_allowed); this check is a second guard
+    and normally never fires."""
 
     def __init__(self, graph, llm, cap: int) -> None:
         self.graph, self.llm, self.cap = graph, llm, cap
@@ -113,6 +116,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None, *, services: AppServices | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):  # a console that cannot encode a character (D-076)
+        sys.stdout.reconfigure(errors="replace")
     args = build_parser().parse_args(argv)
     try:
         services = services or real_services()

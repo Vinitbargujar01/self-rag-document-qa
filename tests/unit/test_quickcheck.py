@@ -358,3 +358,18 @@ def test_the_dry_run_prices_61_and_does_not_mention_retries(settings, tokenizer,
     out = capsys.readouterr().out
     assert "at most 61 requests" in out and "typically about 16" in out
     assert "retries" not in out and "244" not in out
+
+
+def test_the_script_prints_text_a_console_cannot_encode(settings, tokenizer, monkeypatch) -> None:
+    """A strict ASCII console must not crash the report: main returns 0 and never raises."""
+    import io
+    import sys
+
+    services, _ = ready_services(settings, tokenizer)
+    real_find = demo.find_document
+    monkeypatch.setattr(demo, "find_document", lambda ing, o, c, name: real_find(ing, o, c, TXT))
+    strict = io.TextIOWrapper(io.BytesIO(), encoding="ascii", errors="strict")
+    monkeypatch.setattr(sys, "stdout", strict)
+    rc = demo.main(["--document", "caf\u00e9 \u2192.txt", "--collection", "mine", "--dry-run"],
+                   services=services)  # fmt: skip
+    assert rc == 0

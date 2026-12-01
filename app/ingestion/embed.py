@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+from pathlib import Path
 from typing import Protocol
 
 # The files scripts/fetch_models.py downloads for the embedder; the start-up check looks for
@@ -24,9 +25,17 @@ def ensure_local_models(model_name: str) -> None:
     from huggingface_hub import snapshot_download
 
     try:
-        snapshot_download(model_name, allow_patterns=EMBEDDER_FILE_PATTERNS, local_files_only=True)
+        folder = Path(
+            snapshot_download(
+                model_name, allow_patterns=EMBEDDER_FILE_PATTERNS, local_files_only=True
+            )
+        )
     except Exception as exc:  # noqa: BLE001 - any failure means the model is not usable here
         raise ModelsMissingError(MODELS_MISSING) from exc
+    # An interrupted download can leave a folder with some files; it needs the settings and
+    # the weights to be usable (D-076).
+    if not (folder / "config.json").is_file() or not any(folder.glob("*.safetensors")):
+        raise ModelsMissingError(MODELS_MISSING)
 
 
 # BGE v1.5 recommends this instruction for short retrieval queries (not for passages).

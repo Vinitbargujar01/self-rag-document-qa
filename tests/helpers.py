@@ -36,3 +36,12 @@ def slow_validate(filename, data, settings):
 
 def crashing_validate(filename, data, settings):
     die(3)
+
+
+def unpicklable_error_validate(filename, data, settings):
+    """Raises an exception whose class cannot be pickled (defined inside the function)."""
+
+    class LocalError(Exception):
+        pass
+
+    raise LocalError("not sendable")

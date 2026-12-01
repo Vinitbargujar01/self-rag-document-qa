@@ -30,6 +30,12 @@ A context variable set by the caller before `graph.stream` or `graph.invoke` rea
 - `app/ui/client.py`: the two waits keep their values (360 s between two events, 1,500 s for a whole quick check) but are now justified by the new bounds, and two tests compute them from the settings: the slowest step is the limit (180 s) + one attempt already in flight (60 s) + a rate wait under way (60 s) = 300 s; a quick check is the writing call (120 s) + 3 x 300 s = 1,020 s.
 - Tests: the estimate, the writing call sent once with 3 retries set, zero retries in every graph run's state, the dry run, and the two wait tests; five parts mutation-checked.
 
+### Task 4 (offline, 0 requests): a stranger's first run
+- `app/ingestion/embed.py`: the start check also needs `config.json` and a `.safetensors` weights file in the snapshot folder. An interrupted download used to pass the check and then fail on the first upload or question; now it gets the one-line "Local models are missing. Run: uv run python scripts/fetch_models.py".
+- `app/ingestion/validate.py`: any failure of the PDF checker child other than a clean rejection (a crash, or an error that could not be sent back to the parent) becomes a `malformed` rejection, so an upload never ends in a 500.
+- `scripts/demo_quickcheck.py`: output uses `errors="replace"`, so a console that cannot encode a character (a file name with an accent on an ASCII terminal) prints a `?` instead of crashing the report; a comment says the request cap is guaranteed by the design, and the `CappedGraph` check is only a second guard.
+- Tests: half-finished download (both missing-file cases), unpicklable child error, ASCII console; four parts mutation-checked (one survivor found and closed: weights without `config.json`).
+
 ## Group B: twelve of the nineteen Minor findings
 (filled in as the tasks are done)
 

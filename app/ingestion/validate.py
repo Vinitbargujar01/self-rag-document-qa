@@ -150,7 +150,9 @@ def validate_with_timeout(
                 "timeout", f"checking the file took longer than {limit:.0f} s"
             ),
         )
-    except ChildProcessError as exc:
+    except UploadRejectedError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a crash, or an error that could not be sent back
         raise UploadRejectedError(
             "malformed", "PDF could not be checked: the checker stopped unexpectedly"
         ) from exc
