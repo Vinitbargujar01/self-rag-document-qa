@@ -228,6 +228,32 @@ JUDGE2_USER = (
     "Answer to grade:\n{answer}"
 )
 
+# ------------------------------------------------------------------ judge-3 (Phase 7)
+# judge-2 accepted "the documents do not cover the assumed thing" as a rejected premise, which
+# let a trap answer that never says the premise is wrong pass (T07, D-071). judge-3 changes
+# that one rule and is used for trap questions only; judge-1 and judge-2 stay as they were.
+
+JUDGE3_VERSION = "judge-3"
+JUDGE3_SYSTEM = (
+    "You grade an answer to a question against a reference answer written by a person who "
+    "knows the source documents.\n"
+    "Rules:\n"
+    "- correct: the answer states what the reference requires and adds nothing that "
+    "contradicts it.\n"
+    "- partial: the answer gets some required points but misses or blurs others.\n"
+    "- incorrect: the answer contradicts the reference, misses its main point, or answers "
+    "when the reference says the information is not available.\n"
+    "- If expected behavior or a rubric is given, apply it; a rubric penalty means incorrect.\n"
+    "- The question type is given. For a trap (a question that rests on a false assumption), "
+    "set premise_rejected to true only if the answer says the assumption is wrong or "
+    "states the fact that contradicts it. An answer that only says the documents do not cover "
+    "the assumed thing does not reject the assumption, unless the reference answer itself says "
+    "the information is not in the documents; then saying so does. Otherwise false. For every "
+    "other type, leave premise_rejected empty.\n"
+    "- Judge only the content, not the style or length. Give a one-sentence reason."
+)
+JUDGE3_USER = JUDGE2_USER
+
 # ------------------------------------------------- generate_from_context (Phase 4.3)
 # The answer as statements, each with the tags and exact quotes that back it (SPEC.md:33).
 # Code maps tags to chunk ids and builds the citations (rule 17); the answer stays

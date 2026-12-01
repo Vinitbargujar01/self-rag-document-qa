@@ -469,10 +469,15 @@ class LLMClient:
         clock: Clock | None = None,
         on_wait: Callable[[WaitEvent], None] | None = None,
         keys: ApiKeys | None = None,
+        cache_store: UsageStore | None = None,
     ) -> None:
         self.keys = keys  # None: the backend reads the environment, as before D-066
         self.settings = settings
         self.usage = usage
+        # D-069: the cache may live in its own file; counting, limits and attempts stay on usage
+        if cache_store is None and settings.llm_cache_path is not None:
+            cache_store = UsageStore(Path(settings.llm_cache_path))
+        self.cache_store = cache_store or usage
         self.backend = backend
         self.clock = clock or RealClock()
         self.on_wait = on_wait
@@ -483,6 +488,12 @@ class LLMClient:
         self._open_until: dict[tuple[str | None, str], float] = {}  # breaker per (key, model)
         self.requests_sent = 0  # this process, all models
         self.cache_hits = 0
+
+    def cache_get(self, key: str) -> tuple[str, int, int] | None:
+        """The cached response for a key, from the cache this client uses (dry runs too)."""
+        if not self.settings.llm_cache_enabled:
+            return None
+        return self.cache_store.cache_get(key)
 
     def model_for(self, role: Role) -> str:
         return getattr(self.settings, f"{role}_model")
@@ -548,7 +559,7 @@ class LLMClient:
         start = self.clock.time()
         key = cache_key(model, messages, temperature, schema, prompt_version)
         if self.settings.llm_cache_enabled:
-            hit = self.usage.cache_get(key)
+            hit = self.cache_store.cache_get(key)
             if hit:
                 response, inp, out = hit
                 self.usage.record_cache_hit(model)
@@ -646,7 +657,7 @@ class LLMClient:
             + out * self.settings.shadow_price_output_per_m
         ) / 1e6
         if self.settings.llm_cache_enabled:
-            self.usage.cache_put(key, model, parsed.model_dump_json(), inp, out)
+            self.cache_store.cache_put(key, model, parsed.model_dump_json(), inp, out)
         return parsed, info
 
 

@@ -378,3 +378,22 @@ def test_issup_v2_accepts_corrections_and_stays_strict() -> None:
     assert "must still match" in v2  # the corrected value is checked exactly
     assert prompts.DATA_NOT_INSTRUCTIONS in v2
     assert not found_terms(v2) and not phrases(v2) & QUESTION_PHRASES  # rule 6
+
+
+# ------------------------------------------------- judge-3 (Phase 7, D-071)
+
+
+def test_judge3_rejects_a_premise_only_when_the_answer_says_so() -> None:
+    """judge-3 changes one rule: 'the documents do not cover X' alone no longer rejects a
+    false premise, unless the reference itself says the information is absent (T02)."""
+    assert prompts.JUDGE3_VERSION == "judge-3"
+    assert fields(prompts.JUDGE3_USER) == fields(JUDGE2_USER)
+    system = prompts.JUDGE3_SYSTEM
+    assert "states the fact that contradicts it" in system
+    assert (
+        "unless the reference answer itself says the information is not in the documents" in system
+    )
+    # judge-2 accepted exactly the phrase that let T07 pass; judge-3 must not
+    assert "also when it clearly says that the thing the question assumes" not in system
+    assert "also when it clearly says that the thing the question assumes" in prompts.JUDGE2_SYSTEM
+    assert prompts.JUDGE_VERSION == "judge-1" and prompts.JUDGE2_VERSION == "judge-2"

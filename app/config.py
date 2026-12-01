@@ -161,6 +161,8 @@ class Settings(BaseModel):
 
     # --- on-disk LLM response cache (decision D-004, revised): reruns spend no quota ---
     llm_cache_enabled: bool = True
+    # D-069: a separate cache file (Phase 7 runs start empty); None = the usage database
+    llm_cache_path: Path | None = None
 
     # --- tracing ---
     langsmith_enabled: bool = False  # opt-in: sends document text to a third party

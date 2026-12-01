@@ -58,7 +58,7 @@ def peek(llm: LLMClient, spec: CallSpec) -> BaseModel | None:
         llm.model_for(spec.role), spec.messages, llm.settings.temperature, spec.schema,
         spec.version,
     )  # fmt: skip
-    hit = llm.usage.cache_get(key)
+    hit = llm.cache_get(key)
     return spec.schema.model_validate_json(hit[0]) if hit else None
 
 
