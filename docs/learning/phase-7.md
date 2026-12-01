@@ -118,3 +118,24 @@ Every failure was a Google 503 "high demand" (one 504); all were skipped or stop
 1. In `selfrag_full` and `selfrag_vector`, the T07 answers were almost the same text, yet judge-1 graded one correct (premise rejected) and one incorrect. Give two reasons this can happen, and say what judge-3 changed to make T07 fail in both arms.
 2. `abl_no_revision` sent 0 requests and 29 of its 30 answers equal `selfrag_full`'s. Why were no requests needed, and why does this not prove that revision is useless?
 3. `selfrag_full` passed 73 of 83, below the target of 75. The judge was stricter than the hand check on A22 and P06, which would make 75 or more. Why can't the report simply count them as passes?
+
+### Checkpoint answers (written by Claude Code at the owner's request, 2026-12-01)
+1. Two reasons the T07 verdicts differed: the judge's model ignores the temperature setting
+   (D-027), so near-identical input can get different verdicts; and judge-1's rule marks a
+   premise rejected only if the answer "clearly says the assumption is wrong", while "the
+   documents do not cover X" can be read either way and the prompt never says which (the two
+   answers were also worded slightly differently). judge-3 counts a premise as rejected only
+   when the answer says it is wrong or gives the contradicting fact; "not covered" no longer
+   counts, unless the reference itself says the information is absent. T07 then failed in
+   both arms.
+2. Revision fired on only 1 of the 30 questions (T07). With revision off, the other 29 take
+   the same path and make the same calls as `selfrag_full`, and every call was already in the
+   cache, so nothing was sent. It does not prove revision is useless: the benchmark rarely
+   needs it (3 of 83 questions) and 30 questions cannot show a small effect, so the honest
+   reading is "no effect shown". On T07 revision ran twice and the answer still ended
+   partially supported.
+3. The pass rule and the judge were fixed before the results (D-038, D-040); changing verdicts
+   after seeing a score that misses the target would be moving the goalposts. The hand check's
+   "correct" on A22 and P06 was one reading (Claude's), not an independent human's, and the
+   judge's A22 "partial" follows its own rule because the reference includes "down 6 percent".
+   The report gives 73 as the result and 76 only as a labelled sensitivity.
