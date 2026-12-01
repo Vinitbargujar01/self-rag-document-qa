@@ -168,3 +168,37 @@ def test_a_stuck_processing_document_ends_failed_after_the_attempt_limit(service
         service.recover()
         service.run_job(doc)
     assert service.db.one("SELECT status FROM documents WHERE id = ?", (doc,))["status"] == "failed"
+
+
+def test_a_crash_on_the_last_allowed_attempt_does_not_leave_the_document_processing(
+    service,
+) -> None:
+    """Review of group 8.1, Important 1: the process died during the last attempt, so the job is
+    'running' with every attempt used and the document 'processing'. recover() re-queues the job,
+    and running it must now end both as failed, with a plain message, not return 'processing'."""
+    name = "px114_maintenance_log.txt"
+    cid = service.create_collection(OWNER, "c")
+    doc = service.upload(OWNER, cid, name, corpus_bytes(name)).document_id
+    with service.db.tx() as con:
+        con.execute(
+            "UPDATE jobs SET status = 'running', attempts = ? WHERE document_id = ?",
+            (service.s.max_job_attempts, doc),
+        )
+    assert service.recover() == 1
+    assert service.run_job(doc) == "failed"
+    row = service.db.one("SELECT status, error FROM documents WHERE id = ?", (doc,))
+    assert row["status"] == "failed" and "too many times" in row["error"]
+    assert "Traceback" not in row["error"]
+    job = service.db.one("SELECT status FROM jobs WHERE document_id = ?", (doc,))
+    assert job["status"] == "failed"
+
+
+def test_a_ready_document_with_used_up_attempts_stays_ready(service) -> None:
+    name = "px114_maintenance_log.txt"
+    cid = service.create_collection(OWNER, "c")
+    doc = service.upload(OWNER, cid, name, corpus_bytes(name)).document_id
+    assert service.run_job(doc) == "ready"
+    with service.db.tx() as con:
+        con.execute("UPDATE jobs SET attempts = ? WHERE document_id = ?",
+                    (service.s.max_job_attempts, doc))  # fmt: skip
+    assert service.run_job(doc) == "ready"

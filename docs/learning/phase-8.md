@@ -15,8 +15,46 @@ The benchmark and the Phase 7 results must be unchanged when the phase ends; the
     benchmark_storage     59c711d09b8af07959ed0126298b409251998f5c77ce6b2dcf3d39c6a29d9148
     phase7_results        259b73bd440e319ac9fa580a0728d6428d24ce73a77f5e9187618519bb98ac4f
 
-## Group 8.1: hardening
-(filled in as the tasks are done)
+## Group 8.1: hardening (offline build done 2026-12-01, 0 Gemini requests)
+
+### (a) What was built
+- **The app's own model cache** (`app/wiring.py`, `app/llm.py`): `appdata/llm_cache.sqlite`, so clearing it never touches the benchmark's saved answers in `storage/llm.sqlite`; `LLMClient.clear_cache()` refuses the shared usage file (`CacheScopeError`).
+- **Delete removes everything** (`AppServices.delete_document`, `ChatStore.remove_answers_citing`): the file, chunks, vectors and summary, every chat answer that cites the document with its question, and the app's model cache; the conversation shows how many answers were removed (`conversations.removed_answers`, added by migration).
+- **Only ready documents are searched** by the running app (`load_chunks(ready_only=True)` in `app/retrieval/live.py`); evaluation runners keep the old default.
+- **No document stays "processing"**: a job error before parsing, or a crash on the last allowed attempt, now ends the job and the document as failed, with a plain message.
+- **PDF validation has a time limit** (`app/ingestion/child.py`, `validate_with_timeout`): a PDF check runs in a child process, is killed after 30 s, and a crash rejects the file as malformed; parsing runs on the same runner.
+- **A time limit per question** (`deadline_at` in the graph state, 180 s): when time is up the question keeps what is verified or says it took too long (answer kind `timeout`, shown as "Took too long").
+- **The real upload limit** in the UI (50 MB), a one-line message when the local model was never fetched, and a first run on a fresh clone that starts with an empty app folder instead of a seeding error (`run_app.sh` uses `seed_app_storage.py --or-empty`).
+- `scripts/evidence_hash.py` proves the benchmark and the Phase 7 results were not touched.
+
+### (b) Why this design
+Other people will run their own copy, so a stranger's first run must fail plainly or work, and deleting a file must remove its text everywhere (rule 21). The delete removes whole answers, not parts of them, because a half-answer that cites a deleted file would read as complete. The time limit reuses the fallback the call limit already used. The evaluation code was kept off every changed path: no deadline, no ready-only filter and no cache change reaches it.
+
+### (c) How to run (offline, 0 requests)
+    env -u GOOGLE_API_KEY -u GEMINI_API_KEY HF_HUB_OFFLINE=1 uv run pytest -q
+    uv run ruff check --no-cache . && uv run ruff format --check .
+    env -u GOOGLE_API_KEY -u GEMINI_API_KEY uv run python scripts/evidence_hash.py   # must equal "Evidence before"
+
+### (d) Tests and lint (2026-12-01, end of group 8.1)
+- `env -u GOOGLE_API_KEY -u GEMINI_API_KEY HF_HUB_OFFLINE=1 uv run pytest -q`: **1387 passed**, 2 live tests deselected (1304 at the start of the phase; 83 new tests).
+- `uv run ruff check --no-cache .`: all checks passed; `uv run ruff format --check .`: 207 files already formatted; `uv run python scripts/check_spec.py`: OK.
+- Mutation checks (a safeguard broken on purpose, a test must fail, then restored): the cache guard, answer removal (owner filter, exact citation match, deleting the question), the ready-only filter, the PDF-only child process, exception pickling, the deadline in the routers, the fallback and the chat service, the start-up check order, the last-attempt crash branch.
+- **Evidence after group 8.1 (`scripts/evidence_hash.py`), equal to "Evidence before":** `benchmark_cache_rows`, `benchmark_storage` and `phase7_results` all unchanged. 0 Gemini requests were sent in group 8.1.
+
+### (e) Design rules covered
+Rule 21 (delete leaves nothing behind) is extended from the index to chats and the model cache: `tests/security/test_delete.py`, `tests/unit/test_chats.py`. Rule 20 (owner isolation): removal is scoped to the owner (`test_removal_is_scoped_to_the_owner`, mutation-checked). Rule 13 (caps): the time limit joins the call limit in the routers (`tests/unit/graph/test_routing.py`, `tests/integration/test_chat.py`). Rule 19: unchanged; PDF checks now run in a killable child process (`tests/security/test_uploads.py`).
+
+### (f) Checked by hand (owner, 0 requests)
+Start the app (`scripts/run_app.sh`) and check:
+1. The upload box on the Documents tab says **50MB per file** (it said 200MB before).
+2. Ask a question about a document in the Chat tab (needs a key), then delete that document on the Documents tab: the question and its answer disappear from the conversation, and a note says "1 answer removed: their source was deleted."
+3. A conversation with other answers keeps them.
+4. Optional: `uv run python scripts/fetch_models.py` is not needed here; to see the one-line message, run the app with an empty Hugging Face cache (not recommended on your real machine).
+
+### Known limits
+- **The 180 s limit is soft.** It is checked between steps, so on a slow day a question can run past 180 s by up to two model calls' retry budgets (each: 4 attempts x 60 s + about 35 s backoff). The UI waits 360 s for the next event (a test computes the worst gap, 335 s, from the settings). Bounding the retries by the deadline would mean passing the deadline into the model client; this is the owner's call.
+- If the app's cache is ever configured as the shared usage file, the delete still completes, logs a warning and clears nothing (the model answers about the deleted document would stay in that cache).
+- The first start after this change begins with an empty model cache (the app has its own file now).
 
 ## Group 8.2: feedback
 (filled in as the tasks are done)
@@ -26,3 +64,10 @@ The benchmark and the Phase 7 results must be unchanged when the phase ends; the
 
 ## Checkpoint questions
 (three questions, answers withheld, at the end of the phase)
+
+### Code review of group 8.1 (fresh reviewer on the most capable model, 2026-12-01)
+Range `0c173ba..f0d2219`. Verdict "with fixes": no Critical, 3 Important, 9 Minor. The reviewer confirmed the plan was followed, my five rulings were reasonable, the child processes are always cleaned up, and evaluation code is untouched.
+- **Fixed, test first:** (1) a crash on the last allowed attempt left a document "processing" forever; (2) the UI's wait did not cover the real slowest step (its test compared 180 + 60 with 300, which modelled neither retries nor rate waits); (3) a fresh clone's first run failed with a stack trace in the seeding step.
+- **Recorded, not fixed (owner's call):** the question limit is soft (see Known limits).
+- **Minor, deferred:** a delete during a running question stores one new answer whose quotes name the deleted document (hidden when read); the delete is not atomic across stores; conversation titles, `standalone_question` wording and `appdata/server.log` file names can carry traces of a deleted document; the model check passes a half-finished download; a time-up after "fully supported" is shown as "Partly verified"; the ready-only filter runs after top-k; the two clocks must be the same source; a few weak tests (a tautological Traceback check, a test that needs the model on the machine); an unpicklable child error becomes a 500 instead of a rejected upload.
+

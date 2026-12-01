@@ -24,10 +24,18 @@ from app.retrieval.naive import open_readonly  # noqa: E402
 from eval.baseline_run import assert_storage_unchanged, storage_fingerprint  # noqa: E402
 
 
-def seed(source: Path, dest: Path) -> dict:
+def seed(source: Path, dest: Path, *, empty_ok: bool = False) -> dict:
+    """Copy storage/ into the app folder. A fresh clone has no storage/ (it is git-ignored):
+    with `empty_ok` that makes an empty app folder, which the API fills as the user uploads;
+    without it a missing source is an error, raised before anything is created."""
     source, dest = Path(source).resolve(), Path(dest).resolve()
     if dest.is_relative_to(source):
         raise ValueError(f"the app folder must be outside {source}")
+    if not (source / "app.sqlite").is_file():
+        if not empty_ok:
+            raise FileNotFoundError(f"no app database in {source}; nothing to seed from")
+        dest.mkdir(parents=True, exist_ok=True)  # repeatable: a first start may have failed
+        return {"documents": 0, "chunks": 0, "dest": str(dest)}
     if dest.exists():
         raise FileExistsError(f"{dest} already exists; remove it first to seed again")
     before = storage_fingerprint(source)
@@ -52,9 +60,27 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--source", default=str(ROOT / "storage"))
     parser.add_argument("--dest", default=str(ROOT / "appdata"))
+    parser.add_argument(
+        "--or-empty",
+        action="store_true",
+        help="no storage/ to copy (a fresh clone): start with an empty app folder",
+    )
     args = parser.parse_args()
-    report = seed(Path(args.source), Path(args.dest))
-    print(f"seeded {report['dest']}: {report['documents']} documents, {report['chunks']} chunks")
+    try:
+        report = seed(Path(args.source), Path(args.dest), empty_ok=args.or_empty)
+    except (FileNotFoundError, FileExistsError, ValueError) as exc:
+        print(f"cannot seed the app folder: {exc}", file=sys.stderr)
+        return 1
+    if (
+        report["documents"] == 0
+        and args.or_empty
+        and not (Path(args.source) / "app.sqlite").is_file()
+    ):
+        print(f"created an empty app folder at {report['dest']}: add your documents in the app")
+    else:
+        print(
+            f"seeded {report['dest']}: {report['documents']} documents, {report['chunks']} chunks"
+        )
     print("0 Gemini requests sent")
     return 0
 

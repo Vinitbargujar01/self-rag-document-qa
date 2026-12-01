@@ -34,9 +34,9 @@ for port in 8765 $([ "$API_ONLY" = 0 ] && echo 8501); do
 done
 
 if [ ! -f "$APP_DIR/app.sqlite" ]; then
-  echo "First run: seeding appdata/ from storage/ (0 requests)..."
+  echo "First run: preparing appdata/ (seeded from storage/ if it exists; 0 requests)..."
   env -u GOOGLE_API_KEY -u GEMINI_API_KEY HF_HUB_OFFLINE=1 \
-    uv run python scripts/seed_app_storage.py --dest "$APP_DIR"
+    uv run python scripts/seed_app_storage.py --dest "$APP_DIR" --or-empty
 fi
 
 rm -f "$APP_DIR/.token"  # the server writes a fresh one; the UI waits for it

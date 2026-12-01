@@ -601,13 +601,23 @@ def test_conversation_shows_no_note_when_nothing_was_removed(removed) -> None:
 # ------------------------------------------- Phase 8 Task 6 (D-075): the question's time limit
 
 
-def test_ui_waits_longer_than_limit_plus_one_call() -> None:
-    """Review Focus 3: a question may overrun its limit by one model call."""
+def test_ui_waits_longer_than_the_slowest_gap_between_two_events() -> None:
+    """The question streams one event per step, so the UI's wait is a read timeout between two
+    events, not a total. The slowest step is one model call that is retried: every attempt may
+    time out, with backoff between attempts (up to +25% jitter) and a rate-limit wait before
+    each call (group 8.1 review, Important 2)."""
     from app.config import get_settings
     from app.ui.client import QUESTION_TIMEOUT
 
     s = get_settings()
-    assert s.question_time_limit_seconds + s.llm_timeout_seconds <= QUESTION_TIMEOUT
+    attempts = s.max_llm_retries + 1
+    backoff = sum(
+        min(s.backoff_base_seconds * 2**i, s.backoff_max_seconds) * 1.25
+        for i in range(s.max_llm_retries)
+    )
+    rate_wait = 60.0  # the limiter holds a call back for at most one minute window
+    slowest_gap = attempts * s.llm_timeout_seconds + backoff + rate_wait
+    assert slowest_gap <= QUESTION_TIMEOUT
 
 
 def test_a_timed_out_answer_is_labelled_took_too_long_not_not_found() -> None:

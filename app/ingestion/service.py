@@ -254,6 +254,15 @@ class IngestionService:
         if job["status"] == "done":
             return doc["status"]
         if job["attempts"] >= self.s.max_job_attempts:
+            if doc["status"] not in ("ready", "failed"):
+                # The process died during the last allowed attempt, so nothing ended the job
+                # (review of group 8.1): end it now instead of leaving "processing" forever.
+                message = (
+                    "processing stopped too many times; delete the document and upload it again"
+                )
+                self._set_job(document_id, status="failed", error=message)
+                self._set_doc(document_id, status="failed", error=message)
+                return "failed"
             return doc["status"]
         self._set_job(document_id, status="running", attempts=job["attempts"] + 1, error=None)
         self._set_doc(document_id, status="processing", error=None)

@@ -13,7 +13,10 @@ from pathlib import Path
 import httpx
 
 TOKEN_HEADER = "X-SelfRAG-Token"
-QUESTION_TIMEOUT = 300.0  # a question can take a while (several model calls, rate pacing)
+# The question streams one event per step, so this is how long the UI waits for the NEXT event.
+# The slowest step is one model call that is retried (4 attempts x 60 s, backoff, a rate-limit
+# wait): about 335 s; a test computes it from the settings (D-075).
+QUESTION_TIMEOUT = 360.0
 
 
 class ApiError(RuntimeError):
