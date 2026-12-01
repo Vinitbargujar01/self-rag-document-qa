@@ -130,3 +130,75 @@ def test_background_submit_runs_the_job(service) -> None:
     cid = service.create_collection(OWNER, "bg")
     doc = service.upload(OWNER, cid, "n.md", corpus_bytes("lake_orvane_field_notes.md"))
     assert service.submit(doc.document_id).result(timeout=120) == "ready"
+
+
+# ------------------------------------------- Phase 8 Task 4 (D-075): no document stays "processing"
+
+
+def _corrupt_report(service, name="px114_maintenance_log.txt"):
+    cid = service.create_collection(OWNER, "c")
+    doc = service.upload(OWNER, cid, name, corpus_bytes(name)).document_id
+    with service.db.tx() as con:  # the stored parse report is not valid JSON
+        con.execute("UPDATE documents SET parse_report = ? WHERE id = ?", ("not json {", doc))
+    return cid, doc
+
+
+def test_an_error_before_parsing_marks_the_document_failed(service) -> None:
+    cid, doc = _corrupt_report(service)
+    assert service.run_job(doc) == "failed"  # it must not raise
+    row = service.db.one("SELECT status, error FROM documents WHERE id = ?", (doc,))
+    assert row["status"] == "failed" and row["error"]
+    assert "Traceback" not in row["error"] and "JSONDecodeError" in row["error"]
+    job = service.db.one("SELECT status, error FROM jobs WHERE document_id = ?", (doc,))
+    assert job["status"] == "failed" and job["error"] == row["error"]
+
+
+def test_a_failed_document_is_listed_failed_not_processing(service) -> None:
+    cid, doc = _corrupt_report(service)
+    service.run_job(doc)
+    [listed] = service.list_documents(OWNER, cid)
+    assert listed["status"] == "failed" and listed["error"]
+
+
+def test_a_stuck_processing_document_ends_failed_after_the_attempt_limit(service) -> None:
+    """A document left 'processing' by a crash is re-run by recover(); if it keeps failing, the
+    attempt limit ends it as failed, never 'processing' forever."""
+    cid, doc = _corrupt_report(service)
+    for _ in range(service.s.max_job_attempts + 1):
+        service.recover()
+        service.run_job(doc)
+    assert service.db.one("SELECT status FROM documents WHERE id = ?", (doc,))["status"] == "failed"
+
+
+def test_a_crash_on_the_last_allowed_attempt_does_not_leave_the_document_processing(
+    service,
+) -> None:
+    """Review of group 8.1, Important 1: the process died during the last attempt, so the job is
+    'running' with every attempt used and the document 'processing'. recover() re-queues the job,
+    and running it must now end both as failed, with a plain message, not return 'processing'."""
+    name = "px114_maintenance_log.txt"
+    cid = service.create_collection(OWNER, "c")
+    doc = service.upload(OWNER, cid, name, corpus_bytes(name)).document_id
+    with service.db.tx() as con:
+        con.execute(
+            "UPDATE jobs SET status = 'running', attempts = ? WHERE document_id = ?",
+            (service.s.max_job_attempts, doc),
+        )
+    assert service.recover() == 1
+    assert service.run_job(doc) == "failed"
+    row = service.db.one("SELECT status, error FROM documents WHERE id = ?", (doc,))
+    assert row["status"] == "failed" and "too many times" in row["error"]
+    assert "Traceback" not in row["error"]
+    job = service.db.one("SELECT status FROM jobs WHERE document_id = ?", (doc,))
+    assert job["status"] == "failed"
+
+
+def test_a_ready_document_with_used_up_attempts_stays_ready(service) -> None:
+    name = "px114_maintenance_log.txt"
+    cid = service.create_collection(OWNER, "c")
+    doc = service.upload(OWNER, cid, name, corpus_bytes(name)).document_id
+    assert service.run_job(doc) == "ready"
+    with service.db.tx() as con:
+        con.execute("UPDATE jobs SET attempts = ? WHERE document_id = ?",
+                    (service.s.max_job_attempts, doc))  # fmt: skip
+    assert service.run_job(doc) == "ready"

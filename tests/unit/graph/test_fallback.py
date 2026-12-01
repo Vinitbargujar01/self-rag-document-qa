@@ -70,3 +70,38 @@ def test_no_web_node(answer_llm) -> None:  # rule 4: web path dropped (D-054, D-
     compiled, *_ = graph(answer_llm)
     assert not [n for n in compiled.get_graph().nodes if "web" in n.casefold()]
     assert Settings().web_search_enabled is False
+
+
+# ------------------------------------------- Phase 8 Task 6 (D-075): the question's time limit
+
+from app.graph.nodes import NOT_FOUND, TOO_SLOW  # noqa: E402
+
+LATE = {"deadline_at": 10.0, "time_limit_s": 180.0}
+
+
+def test_time_up_with_nothing_verified_says_too_slow() -> None:
+    out = fallback(state_with(**LATE), max_revisions=2, now=lambda: 20.0)
+    assert out["answer"] == TOO_SLOW.format(seconds=180)
+    assert out["answer"].startswith("This question took longer than the time limit (180 s)")
+    assert (out["answer_kind"], out["confidence"]) == ("timeout", "low")
+    assert "time limit reached" in out["trace"][0]["reason"]
+    assert "UNVERIFIED" not in out["answer"]  # rule 3
+
+
+def test_time_up_keeps_verified_statements() -> None:
+    out = fallback(state_with(verified_statements=[stmt()], verified_outcome="fully_supported",
+                              **LATE), max_revisions=2, now=lambda: 20.0)  # fmt: skip
+    assert out["answer"].startswith("The notice period is thirty days. [a.pdf, p.2]")
+    assert out["answer_kind"] == "partial"
+    assert "time limit reached" in out["trace"][0]["reason"]
+
+
+def test_before_the_deadline_the_fallback_is_unchanged() -> None:
+    out = fallback(state_with(**LATE), max_revisions=2, now=lambda: 5.0)
+    assert out["answer"] == NOT_FOUND.format(queries=f'"{QUESTION}"')
+    assert out["answer_kind"] == "not_found" and "time limit" not in out["trace"][0]["reason"]
+
+
+def test_without_a_deadline_the_fallback_ignores_the_clock() -> None:
+    out = fallback(state_with(), max_revisions=2, now=lambda: 10.0**9)
+    assert out["answer_kind"] == "not_found"

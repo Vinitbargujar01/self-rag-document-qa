@@ -26,7 +26,7 @@ from app.ingestion.chunk import Chunk, Chunker, Tokenizer
 from app.ingestion.embed import Embedder
 from app.ingestion.parse import parse_with_timeout
 from app.ingestion.summarize import DEFAULT_BATCH_TOKENS, plan_batches, summarize_document
-from app.ingestion.validate import UploadRejectedError, validate_upload
+from app.ingestion.validate import UploadRejectedError, validate_with_timeout
 from app.keys import redact
 from app.llm import PACIFIC, BudgetExceededError, LLMClient, ProviderUnavailableError
 from app.storage.db import Database, dumps, now
@@ -158,7 +158,7 @@ class IngestionService:
         diffs = self.check_collection(owner_id, collection_id)
         if diffs:
             raise CollectionNeedsReindexError(f"collection settings changed ({', '.join(diffs)})")
-        checked = validate_upload(filename, data, self.s)
+        checked = validate_with_timeout(filename, data, self.s)
         digest = hashlib.sha256(data).hexdigest()
         existing = self.db.one(
             "SELECT id FROM documents WHERE collection_id = ? AND owner_id = ? AND sha256 = ?",
@@ -254,13 +254,22 @@ class IngestionService:
         if job["status"] == "done":
             return doc["status"]
         if job["attempts"] >= self.s.max_job_attempts:
+            if doc["status"] not in ("ready", "failed"):
+                # The process died during the last allowed attempt, so nothing ended the job
+                # (review of group 8.1): end it now instead of leaving "processing" forever.
+                message = (
+                    "processing stopped too many times; delete the document and upload it again"
+                )
+                self._set_job(document_id, status="failed", error=message)
+                self._set_doc(document_id, status="failed", error=message)
+                return "failed"
             return doc["status"]
         self._set_job(document_id, status="running", attempts=job["attempts"] + 1, error=None)
         self._set_doc(document_id, status="processing", error=None)
         step = job["step"]
-        report = json.loads(doc["parse_report"] or "{}")
-        owner, cid = doc["owner_id"], doc["collection_id"]
-        try:
+        try:  # everything from here on ends the job as done or failed, never stuck (D-075)
+            report = json.loads(doc["parse_report"] or "{}")
+            owner, cid = doc["owner_id"], doc["collection_id"]
             if STEPS.index(step) < STEPS.index("chunked"):
                 chunks, title = self._step_parse_chunk(doc, report)
                 step = self._done(document_id, "chunked")
@@ -594,6 +603,10 @@ class IngestionService:
             }
         )
         return report
+
+    def collection_of(self, owner_id: str, document_id: str) -> str:
+        """The id of the collection a document of this owner is in (NotFoundError otherwise)."""
+        return self._document(owner_id, document_id)["collection_id"]
 
     def summary(self, owner_id: str, document_id: str) -> list[tuple[str, list[dict]]]:
         self._document(owner_id, document_id)

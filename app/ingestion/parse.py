@@ -8,7 +8,6 @@ so a malformed or hostile file can't hang the worker.
 from __future__ import annotations
 
 import logging
-import multiprocessing as mp
 import re
 import statistics
 from collections.abc import Callable
@@ -16,6 +15,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from app.ingestion.child import run_in_child
 from app.textnorm import normalize_for_match
 
 log = logging.getLogger(__name__)
@@ -363,37 +363,27 @@ def parse_file(path: Path, kind: DocKind) -> ParseResult:
     return result
 
 
-def _child(target: Callable, path: str, kind: str, conn) -> None:  # runs in the subprocess
-    try:
-        conn.send(("ok", asdict(target(Path(path), kind))))
-    except Exception as exc:  # noqa: BLE001 - reported to the parent
-        conn.send(("error", f"{type(exc).__name__}: {exc}"))
-    finally:
-        conn.close()
+def _parse_in_child(target: Callable, path: str, kind: str) -> dict:  # runs in the subprocess
+    return asdict(target(Path(path), kind))
 
 
 def parse_with_timeout(
     path: Path, kind: DocKind, timeout: float, target: Callable = parse_file
 ) -> ParseResult:
     """Parse in a spawned child process; kill it after `timeout` seconds."""
-    ctx = mp.get_context("spawn")
-    parent, child = ctx.Pipe(duplex=False)
-    proc = ctx.Process(target=_child, args=(target, str(path), kind, child), daemon=True)
-    proc.start()
-    child.close()
     try:
-        if not parent.poll(timeout):
-            raise ParseTimeoutError(f"parsing took longer than {timeout:.0f} s")
-        status, payload = parent.recv()
-    except EOFError as exc:
+        payload = run_in_child(
+            _parse_in_child,
+            (target, str(path), kind),
+            timeout,
+            on_timeout=lambda: ParseTimeoutError(f"parsing took longer than {timeout:.0f} s"),
+        )
+    except ParseError:
+        raise
+    except ChildProcessError as exc:
         raise ParseError("parser process exited without a result") from exc
-    finally:
-        if proc.is_alive():
-            proc.kill()
-        proc.join(5)
-        parent.close()
-    if status != "ok":
-        raise ParseError(payload)
+    except Exception as exc:  # noqa: BLE001 - whatever the parser raised
+        raise ParseError(f"{type(exc).__name__}: {exc}") from exc
     payload["blocks"] = [
         Block(**{**b, "section_path": tuple(b["section_path"])}) for b in payload["blocks"]
     ]

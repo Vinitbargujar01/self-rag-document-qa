@@ -65,11 +65,19 @@ def open_readonly(path: Path) -> sqlite3.Connection:
     return con
 
 
-def load_chunks(con: sqlite3.Connection, owner_id: str, collection_id: str) -> list[ChunkRecord]:
+def load_chunks(
+    con: sqlite3.Connection, owner_id: str, collection_id: str, *, ready_only: bool = False
+) -> list[ChunkRecord]:
+    """The collection's chunk records. With `ready_only`, chunks of documents that are still
+    processing or failed are left out (the running app, D-075); the default keeps every chunk,
+    as the evaluation runners always did (D-037)."""
+    only_ready = " AND document_id IN (SELECT id FROM documents WHERE status = 'ready')"
     rows = con.execute(
         "SELECT id, owner_id, collection_id, document_id, file_name, chunk_index, text,"
         " embed_text, section_path, page, line_start, line_end FROM chunks"
-        " WHERE owner_id = ? AND collection_id = ? ORDER BY document_id, chunk_index",
+        " WHERE owner_id = ? AND collection_id = ?"
+        + (only_ready if ready_only else "")
+        + " ORDER BY document_id, chunk_index",
         (owner_id, collection_id),
     ).fetchall()
     return [

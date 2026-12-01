@@ -36,6 +36,9 @@ class AppBackend:
             return AnalyzeDecision(intent="chat", reason="r"), 10, 2
         if schema is CondenseDecision:
             return CondenseDecision(standalone_question="Which documents?", reason="r"), 10, 2
+        if schema.__name__ == "TestQuestions":  # the quick check's one question-writing request
+            return schema(questions=["Which documents are here?", "What is in the log?",
+                                     "How long is the summary?"]), 10, 2  # fmt: skip
         if schema is SummaryOutput:
             return SummaryOutput(sentences=[SummarySentence(text="A log.", sources=["S1"])]), 10, 2
         raise AssertionError(schema.__name__)

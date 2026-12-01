@@ -205,3 +205,134 @@ def test_a_document_filter_outside_the_collection_is_refused(api) -> None:
         f"/conversations/{conv['id']}/ask", json={"question": "q", "doc_ids": ["nope"]}
     )
     assert res.status_code == 422
+
+
+# ------------------------------------------- Phase 8 Task 7 (D-075): the upload limit, start-up
+
+
+def test_upload_at_the_limit_is_accepted_and_one_byte_over_is_refused(settings, tokenizer) -> None:
+    """Review Focus 4: exactly the limit passes the size check; one byte more is a 413."""
+    client, _, _ = build_client(settings.model_copy(update={"max_file_bytes": 4096}), tokenizer)
+    cid = collection(client)
+    at_limit = upload(client, cid, "at.txt", data=b"a" * 4096)
+    assert at_limit.status_code == 200 and at_limit.json()["status"] == "queued"
+    over = upload(client, cid, "over.txt", data=b"b" * 4097)
+    assert over.status_code == 413 and "4096" in over.json()["detail"]
+
+
+def test_start_up_without_local_models_exits_with_one_line(settings, monkeypatch, capsys) -> None:
+    import app.api.main as main
+
+    missing = settings.model_copy(update={"embedding_model": "selfrag-test/not-a-cached-model"})
+    monkeypatch.setattr(main, "get_settings", lambda: missing)
+
+    def touched(*args, **kwargs):
+        raise AssertionError("start-up touched storage before the model check")
+
+    monkeypatch.setattr(main, "check_app_storage", touched)
+    monkeypatch.setattr(main, "install_redaction", touched)
+    with pytest.raises(SystemExit) as info:
+        main.create_from_env()
+    assert str(info.value) == "Local models are missing. Run: uv run python scripts/fetch_models.py"
+    assert "Traceback" not in capsys.readouterr().err
+
+
+# ------------------------------------------- Phase 8 Task 9 (D-075): feedback on answers
+
+
+def asked(client):
+    """A conversation with one answered question; returns (conversation id, answer event)."""
+    client.put("/settings/api-key", json={"key": KEY_A})
+    cid = collection(client)
+    conv = client.post(f"/collections/{cid}/conversations", json={"first_question": "q"}).json()
+    res = client.post(f"/conversations/{conv['id']}/ask", json={"question": "Which documents?"})
+    return conv["id"], sse_events(res.text)[-1][1]
+
+
+def test_feedback_round_trip_via_the_api(api) -> None:
+    client, _, _ = api
+    conv, answer = asked(client)
+    mid = answer["message_id"]  # the UI learns the id of the answer it just streamed
+    messages = client.get(f"/conversations/{conv}/messages").json()
+    assert [m["id"] for m in messages][1] == mid and messages[1]["feedback"] is None
+    for value in ("up", "down", None):
+        res = client.put(f"/messages/{mid}/feedback", json={"value": value})
+        assert res.status_code == 200 and res.json() == {"id": mid, "feedback": value}
+        assert client.get(f"/conversations/{conv}/messages").json()[1]["feedback"] == value
+
+
+def test_feedback_with_a_bad_value_or_on_a_user_message_is_refused(api) -> None:
+    client, _, _ = api
+    conv, answer = asked(client)
+    messages = client.get(f"/conversations/{conv}/messages").json()
+    assert client.put(f"/messages/{answer['message_id']}/feedback",
+                      json={"value": "sideways"}).status_code == 422  # fmt: skip
+    assert client.put(f"/messages/{messages[0]['id']}/feedback",
+                      json={"value": "up"}).status_code == 404  # fmt: skip
+    assert client.put("/messages/nope/feedback", json={"value": "up"}).status_code == 404
+    assert client.get(f"/conversations/{conv}/messages").json()[1]["feedback"] is None
+
+
+# ------------------------------------------- Phase 8 Task 11 (D-075): the quick check
+
+
+def summarized_document(client):
+    """A ready document with a done summary (the key is set first); returns (cid, doc id)."""
+    client.put("/settings/api-key", json={"key": KEY_A})
+    cid = collection(client)
+    doc_id = upload(client, cid).json()["document_id"]
+    wait_ready(client, cid, doc_id)
+    assert client.post(f"/documents/{doc_id}/summarize").json() == {"summary_status": "done"}
+    return cid, doc_id
+
+
+def test_quick_check_estimate_and_run(api) -> None:
+    client, services, backend = api
+    cid, doc_id = summarized_document(client)
+    estimate = client.get(f"/documents/{doc_id}/quick-check-estimate").json()
+    assert estimate == {"questions": 3, "max_requests": 61, "typical_requests": 16,
+                        "summary_ready": True}  # fmt: skip
+    res = client.post(f"/documents/{doc_id}/quick-check")
+    assert res.status_code == 200
+    rows = res.json()["rows"]
+    assert [r["question"] for r in rows] == ["Which documents are here?", "What is in the log?",
+                                             "How long is the summary?"]  # fmt: skip
+    assert all(r["outcome"] in {"answered", "partly answered", "not found", "error"} for r in rows)
+
+
+def test_quick_check_writes_no_conversation(api) -> None:
+    client, services, _ = api
+    cid, doc_id = summarized_document(client)
+    res = client.post(f"/documents/{doc_id}/quick-check")
+    assert res.status_code == 200 and res.json()["rows"]  # it really ran, so "none" means something
+    assert client.get(f"/collections/{cid}/conversations").json() == []
+    assert services.chats.store.db.one("SELECT COUNT(*) AS n FROM messages")["n"] == 0
+
+
+def test_no_summary_gives_a_plain_message_and_no_request(api) -> None:
+    client, _, backend = api
+    client.put("/settings/api-key", json={"key": KEY_A})
+    cid = collection(client)
+    doc_id = upload(client, cid).json()["document_id"]
+    wait_ready(client, cid, doc_id)
+    assert client.get(f"/documents/{doc_id}/quick-check-estimate").json()["summary_ready"] is False
+    res = client.post(f"/documents/{doc_id}/quick-check")
+    assert res.status_code == 409 and "Make the summary first" in res.json()["detail"]
+    assert backend.keys_used == []  # nothing was sent
+
+
+def test_no_key_is_refused_with_no_request(api) -> None:
+    client, _, backend = api
+    cid = collection(client)
+    doc_id = upload(client, cid).json()["document_id"]
+    wait_ready(client, cid, doc_id)
+    res = client.post(f"/documents/{doc_id}/quick-check")
+    assert res.status_code == 428 and backend.keys_used == []
+
+
+def test_an_unknown_document_is_not_found(api) -> None:
+    client, _, backend = api
+    client.put("/settings/api-key", json={"key": KEY_A})
+    assert client.get("/documents/nope/quick-check-estimate").status_code == 404
+    assert client.post("/documents/nope/quick-check").status_code == 404
+    assert backend.keys_used == []

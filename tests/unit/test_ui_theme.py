@@ -113,3 +113,11 @@ def test_the_sidebar_brand_is_not_styled_as_a_small_section_label() -> None:
     """The sidebar h3 rule makes headings small and grey; the brand line must not be an h3."""
     source = (STYLE.parent / "streamlit_app.py").read_text("utf-8")
     assert '"### :material/auto_awesome: Self-RAG"' not in source
+
+
+def test_streamlit_upload_limit_matches_the_server() -> None:
+    """Phase 8 Task 7 (D-075): the upload box shows the limit the server enforces, so a user
+    is never told 200 MB and then refused at 50 MB."""
+    from app.config import get_settings
+
+    assert config()["server"]["maxUploadSize"] * 1024 * 1024 == get_settings().max_file_bytes

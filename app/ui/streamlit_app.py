@@ -41,6 +41,7 @@ KIND_LABELS = {
     "verified": "Verified answer",
     "partial": "Partly verified answer",
     "not_found": "Not found in the documents",
+    "timeout": "Took too long",
 }
 STYLE_PATH = Path(__file__).resolve().parent / "style.css"
 _MD_SPECIAL = re.compile(r"([\\`*_{}\[\]()#+\-!|<>~=$])")  # $ would start math
@@ -102,6 +103,8 @@ def hint(err: ApiError) -> str:
         return "The app server is not running. Start the app with scripts/run_app.sh."
     if err.status == 428:
         return "Add an API key in the sidebar to ask questions or make summaries."
+    if err.status == 409 and "summary" in err.message.lower():
+        return err.message
     if err.status == 409:
         return f"{err.message}. Wait for the running question to finish, then try again."
     if err.status == 429:
@@ -338,6 +341,7 @@ def documents_tab(client, collection: dict, has_key: bool) -> None:
                         st.rerun()
                     except ApiError as err:
                         st.error(hint(err))
+            quick_check_panel(client, doc, has_key)
             confirm = st.checkbox("Yes, delete this document", key=f"confirm_{doc['id']}")
             if st.button("Delete", key=f"delete_{doc['id']}"):
                 if not confirm:
@@ -351,6 +355,41 @@ def documents_tab(client, collection: dict, has_key: bool) -> None:
                         st.error(hint(err))
 
 
+OUTCOME_ICONS = {
+    "answered": ":material/check_circle:",
+    "partly answered": ":material/rule:",
+    "not found": ":material/search_off:",
+    "error": ":material/error:",
+}
+
+
+def quick_check_panel(client, doc: dict, has_key: bool) -> None:
+    """Phase 8 (D-073): write a few test questions from the document's summary, answer them
+    through the normal pipeline and show how each went. The button states the most it can
+    cost, like Summarize; pressing it is the confirmation."""
+    if doc["status"] != "ready":
+        return
+    if doc.get("summary_status") != "done":
+        st.caption("Quick check needs a summary. Make the summary first.")
+        return
+    est = client.quick_check_estimate(doc["id"])
+    rows_key = f"qc_rows_{doc['id']}"
+    if st.button(
+        f"Quick check (at most {est['max_requests']} requests, about {est['typical_requests']})",
+        key=f"quickcheck_{doc['id']}", disabled=not has_key,
+        help=None if has_key else "Add an API key first.",
+    ):  # fmt: skip
+        try:
+            with st.spinner("Writing test questions and answering them..."):
+                st.session_state[rows_key] = client.quick_check(doc["id"])["rows"]
+        except ApiError as err:
+            st.error(hint(err))
+    for row in st.session_state.get(rows_key) or []:
+        st.markdown(f"{OUTCOME_ICONS.get(row['outcome'], ':material/help:')} "
+                    f"**{row['outcome']}** — {plain(row['question'])}")  # fmt: skip
+        st.caption(plain(row["answer"]))
+
+
 # ---------------------------------------------------------------------- chat
 
 
@@ -358,6 +397,7 @@ KIND_BADGES = {
     "verified": ("green", ":material/verified:"),
     "partial": ("orange", ":material/rule:"),
     "not_found": ("gray", ":material/search_off:"),
+    "timeout": ("orange", ":material/hourglass_top:"),
 }
 STEP_SHORT = {
     "condense": "Follow-up", "analyze_query": "Read", "chat_answer": "Document list",
@@ -385,9 +425,23 @@ def source_chips(citations: list[dict]) -> list[str]:
     return chips
 
 
-def show_answer(reply: dict) -> None:
+FEEDBACK_INDEX = {"up": 1, "down": 0}  # st.feedback("thumbs") returns 1 for up, 0 for down
+FEEDBACK_VALUE = {1: "up", 0: "down"}
+
+
+def save_feedback(client, message_id: str, key: str) -> None:
+    """The thumbs control changed: store the value (None when it was cleared) with the answer."""
+    value = FEEDBACK_VALUE.get(st.session_state.get(key))
+    try:
+        client.set_feedback(message_id, value)
+    except ApiError as err:
+        st.toast(f"Could not save your feedback: {hint(err)}", icon=":material/error:")
+
+
+def show_answer(reply: dict, client=None) -> None:
     """The answer card (Clean Pro, D-070): kind and confidence badges, the answer, source
-    chips with their quotes, the steps, then the full reflection trace."""
+    chips with their quotes, the steps, then the full reflection trace; with a client and a
+    stored message id, a thumbs up or down saved with the answer (Phase 8, D-075)."""
     kind = reply.get("answer_kind")
     label = KIND_LABELS.get(kind, "Answer from the document list")
     color, icon = KIND_BADGES.get(kind, ("blue", ":material/list:"))
@@ -420,6 +474,13 @@ def show_answer(reply: dict) -> None:
                       "waited s": e.get("waited_s")} for e in trace],
                     hide_index=True,
                 )  # fmt: skip
+        message_id = reply.get("id") or reply.get("message_id")
+        if client is not None and message_id:
+            key = f"feedback_{message_id}"
+            st.feedback(
+                "thumbs", key=key, default=FEEDBACK_INDEX.get(reply.get("feedback")),
+                on_change=save_feedback, args=(client, message_id, key),
+            )  # fmt: skip
 
 
 def chat_tab(client, collection: dict, has_key: bool) -> None:
@@ -436,6 +497,9 @@ def chat_tab(client, collection: dict, has_key: bool) -> None:
         "Conversation", options, key="conversation",
         format_func=lambda c: "New conversation" if c is None else titles.get(c, c),
     )  # fmt: skip
+    removed = next((c.get("removed_answers", 0) for c in convs if c["id"] == conv_id), 0)
+    if removed:  # D-075: answers whose source document was deleted are gone, and we say so
+        st.info(f"{removed} answer{'s' if removed != 1 else ''} removed: their source was deleted.")
     docs = [d for d in client.documents(cid) if d["status"] == "ready"]
     names = {d["id"]: d["file_name"] for d in docs}
     picked = st.multiselect(
@@ -448,7 +512,7 @@ def chat_tab(client, collection: dict, has_key: bool) -> None:
                 if turn["role"] == "user":
                     st.markdown(plain(turn["content"]))
                 else:
-                    show_answer(turn)
+                    show_answer(turn, client)
     if not docs:
         st.info("Upload a document first; then ask about it here.")
     question = st.chat_input(
@@ -482,7 +546,7 @@ def chat_tab(client, collection: dict, has_key: bool) -> None:
                                            payload.get("provider_status"))))  # fmt: skip
             if reply is not None:
                 status.update(label=f"Done in {step} steps", state="complete", expanded=False)
-                show_answer(reply)
+                show_answer(reply, client)
             elif not stopped:
                 status.update(label="Stopped", state="error")
                 st.error("The answer did not arrive. Try the question again.")

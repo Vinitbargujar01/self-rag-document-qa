@@ -9,6 +9,8 @@ entries and LangGraph adds them to the list (the `operator.add` reducer).
 from __future__ import annotations
 
 import operator
+import time
+from collections.abc import Callable
 from typing import Annotated, Any, Literal, TypedDict
 
 Intent = Literal["chat", "lookup", "overview", "comparison"]
@@ -50,6 +52,9 @@ class GraphState(TypedDict, total=False):
     answer_kind: str | None  # verified | partial | not_found
     # global, D-064 (Phase 5): the question made standalone by condensing (none without history)
     standalone_question: str
+    # global, D-075 (Phase 8): the question's time limit; absent = no limit (evaluation runners)
+    deadline_at: float  # clock time after which no new model call starts
+    time_limit_s: float  # the limit in seconds, for the message
     # per pass (D-010)
     docs: list[Any]
     relevant_docs: list[Any]
@@ -81,6 +86,16 @@ PER_PASS_FIELDS = tuple(PASS_DEFAULTS)
 GLOBAL_FIELDS = tuple(f for f in GraphState.__annotations__ if f not in PASS_DEFAULTS)
 
 
+Clock = Callable[[], float]
+
+
+def time_is_up(state: GraphState, now: Clock = time.monotonic) -> bool:
+    """The question's time limit (D-075): true once the clock passes `deadline_at`. A state
+    without a deadline (every evaluation runner) never runs out of time."""
+    deadline = state.get("deadline_at")
+    return deadline is not None and now() >= deadline
+
+
 def asked(state: GraphState) -> str:
     """The question every node after analyze_query works on (D-064): the standalone question
     when condensing made one, else the user's own words (rule 1)."""
@@ -99,9 +114,12 @@ def initial_state(
     collection_id: str,
     doc_ids: list[str] | None = None,
     chat_history: list[tuple[str, str]] | None = None,
+    deadline_at: float | None = None,
+    time_limit_s: float | None = None,
 ) -> GraphState:
-    """The first search uses the user's question (rule 1); the history never replaces it."""
-    return GraphState(
+    """The first search uses the user's question (rule 1); the history never replaces it. A
+    deadline is set only for the running app (D-075); without one there is no time limit."""
+    state = GraphState(
         question=question,
         retrieval_query=question,
         owner_id=owner_id,
@@ -115,3 +133,8 @@ def initial_state(
         queries_tried=[question],
         trace=[],
     )
+    if deadline_at is not None:
+        state["deadline_at"] = deadline_at
+        if time_limit_s is not None:
+            state["time_limit_s"] = time_limit_s
+    return state

@@ -78,3 +78,59 @@ def test_seeded_vectors_answer_a_search(source, tmp_path, settings, tokenizer):
     con.close()
     hits = ChromaStore(dest / "chroma").query("local", cid, FakeEmbedder().embed_query("PX-114"), 3)
     assert hits
+
+
+# ------------------------------------------- Phase 8 (group 8.1 review, Important 3): a fresh clone
+
+
+def run_main(monkeypatch, capsys, *argv):
+    script = load_script()
+    monkeypatch.setattr("sys.argv", ["seed_app_storage.py", *argv])
+    code = script.main()
+    out = capsys.readouterr()
+    return code, out.out + out.err
+
+
+def test_a_missing_source_database_says_why_and_creates_nothing(tmp_path) -> None:
+    script = load_script()
+    with pytest.raises(FileNotFoundError, match="no app database"):
+        script.seed(tmp_path / "storage", tmp_path / "appdata")
+    assert not (tmp_path / "appdata").exists()  # so a second run is not a FileExistsError
+
+
+def test_empty_ok_makes_an_empty_app_folder_when_there_is_no_source(tmp_path) -> None:
+    script = load_script()
+    report = script.seed(tmp_path / "storage", tmp_path / "appdata", empty_ok=True)
+    assert (tmp_path / "appdata").is_dir() and report["documents"] == 0 and report["chunks"] == 0
+
+
+def test_main_reports_a_missing_source_in_one_line(tmp_path, monkeypatch, capsys) -> None:
+    code, text = run_main(monkeypatch, capsys, "--source", str(tmp_path / "storage"),
+                          "--dest", str(tmp_path / "appdata"))  # fmt: skip
+    assert code == 1 and "no app database" in text and "Traceback" not in text
+    assert len(text.strip().splitlines()) == 1
+
+
+def test_main_with_or_empty_starts_empty_on_a_fresh_clone(tmp_path, monkeypatch, capsys) -> None:
+    code, text = run_main(monkeypatch, capsys, "--source", str(tmp_path / "storage"),
+                          "--dest", str(tmp_path / "appdata"), "--or-empty")  # fmt: skip
+    assert code == 0 and (tmp_path / "appdata").is_dir() and "empty" in text.lower()
+
+
+def test_or_empty_is_repeatable_when_the_first_start_failed(tmp_path, monkeypatch, capsys) -> None:
+    """A stranger's first start can fail after the empty folder was made (models not fetched
+    yet); the second run must not trip over the folder it made itself."""
+    for _ in range(2):
+        code, text = run_main(monkeypatch, capsys, "--source", str(tmp_path / "storage"),
+                              "--dest", str(tmp_path / "appdata"), "--or-empty")  # fmt: skip
+        assert code == 0 and "Traceback" not in text
+    assert (tmp_path / "appdata").is_dir()
+
+
+def test_main_reports_an_existing_destination_in_one_line(tmp_path, monkeypatch, capsys) -> None:
+    (tmp_path / "storage").mkdir()
+    sqlite3.connect(tmp_path / "storage" / "app.sqlite").close()  # a real source to copy from
+    (tmp_path / "appdata").mkdir()
+    code, text = run_main(monkeypatch, capsys, "--source", str(tmp_path / "storage"),
+                          "--dest", str(tmp_path / "appdata"))  # fmt: skip
+    assert code == 1 and "already exists" in text and "Traceback" not in text

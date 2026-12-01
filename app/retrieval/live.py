@@ -4,7 +4,9 @@ The stage runners search a fixed snapshot (`naive.py`, `keyword.py`); the app mu
 document as soon as its job indexes it, and never one that was deleted. These classes load
 the collection's chunk records on every search, through a read-only connection to the app's
 database, with the snapshot retrievers' owner and collection checks (rule 20). A hit whose
-record is not visible yet (its document is being indexed at that moment) is skipped.
+record is not visible yet (its document is being indexed at that moment) is skipped. Only
+documents that are ready are searched (Phase 8, D-075): one that is processing or failed has
+chunks on disk but is not answered from.
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ class LiveVectorRetriever:
         if doc_ids is not None and not doc_ids:
             return []
         with closing(read_connection(self.db_path)) as con:
-            chunks = load_chunks(con, owner_id, collection_id)
+            chunks = load_chunks(con, owner_id, collection_id, ready_only=True)
         hits = self.vectors.query(
             owner_id, collection_id, self.embedder.embed_query(query), k, document_ids=doc_ids
         )
@@ -51,7 +53,7 @@ class LiveKeywordRetriever:
         if doc_ids is not None and not doc_ids:
             return []
         with closing(read_connection(self.db_path)) as con:
-            chunks = load_chunks(con, owner_id, collection_id)
+            chunks = load_chunks(con, owner_id, collection_id, ready_only=True)
             hits = keyword_search(con, owner_id, collection_id, query, k, document_ids=doc_ids)
         return _records(hits, chunks, owner_id, collection_id)
 

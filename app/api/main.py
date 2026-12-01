@@ -22,6 +22,7 @@ import secrets
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack
 from pathlib import Path
+from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -31,10 +32,12 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.chat import DocumentNotInCollectionError
 from app.config import PROJECT_ROOT, Settings, get_settings
+from app.ingestion.embed import ModelsMissingError, ensure_local_models
 from app.ingestion.service import CollectionNeedsReindexError, NotFoundError
 from app.ingestion.validate import UploadRejectedError
 from app.keys import KeyBusyError, KeyCheck, RedactingFilter, check_key, redact, remember
 from app.llm import BudgetExceededError, NoApiKeyError, ProviderRequestError, RateLimitedError
+from app.quickcheck import quick_check_estimate, run_quick_check
 from app.storage.chats import ConversationNotFoundError
 from app.wiring import AppServices, build_app_services
 
@@ -80,6 +83,12 @@ class NewCollection(BaseModel):
 
 class NewConversation(BaseModel):
     first_question: str
+
+
+class FeedbackIn(BaseModel):
+    """A thumbs up or down on an answer; null clears it (Phase 8, D-075). The field is required."""
+
+    value: Literal["up", "down"] | None
 
 
 class Question(BaseModel):
@@ -223,8 +232,7 @@ def create_app(
 
     @app.delete("/documents/{doc_id}")
     def delete_document(doc_id: str) -> dict:
-        ingestion.delete_document(owner, doc_id)
-        return {"deleted": doc_id}
+        return services.delete_document(owner, doc_id)
 
     @app.get("/documents/{doc_id}/summary-estimate")
     def summary_estimate(doc_id: str) -> dict:
@@ -251,6 +259,36 @@ def create_app(
     @app.get("/conversations/{conv_id}/messages")
     def messages(conv_id: str) -> list[dict]:
         return [dataclasses.asdict(t) for t in chats.store.turns(owner, conv_id)]
+
+    @app.put("/messages/{message_id}/feedback")
+    def set_feedback(message_id: str, body: FeedbackIn) -> dict:
+        chats.store.set_feedback(owner, message_id, body.value)
+        return {"id": message_id, "feedback": body.value}
+
+    @app.get("/documents/{doc_id}/quick-check-estimate")
+    def quick_check_estimate_for(doc_id: str) -> dict:
+        ready = bool(ingestion.summary(owner, doc_id))  # 404 for a document that is not ours
+        return {**quick_check_estimate(settings), "summary_ready": ready}
+
+    @app.post("/documents/{doc_id}/quick-check")
+    def quick_check(doc_id: str) -> dict:
+        sentences = ingestion.summary(owner, doc_id)  # 404 before anything else (rule 20)
+        need_key()  # 428: nothing is sent
+        if not sentences:
+            raise HTTPException(status_code=409, detail="Make the summary first")
+        with keys.hold():  # one key for the whole check
+            rows = run_quick_check(
+                llm=services.llm,
+                graph=services.graph,
+                lookup=chats.lookup,
+                summary=" ".join(text for text, _ in sentences),
+                owner_id=owner,
+                collection_id=ingestion.collection_of(owner, doc_id),
+                document_id=doc_id,
+                n=settings.quick_check_questions,
+                deadline_s=settings.question_time_limit_seconds,
+            )
+        return {"rows": rows}
 
     @app.post("/conversations/{conv_id}/ask")
     def ask(conv_id: str, body: Question):
@@ -335,8 +373,12 @@ def install_redaction() -> None:
 def create_from_env() -> FastAPI:
     """uvicorn --factory entry point: real services from settings, a fresh token, and
     recovery of interrupted jobs. Sends no request (summaries only on request)."""
-    install_redaction()
     settings = get_settings()
+    try:  # a missing model is one plain line, not a stack trace from the first upload (D-075)
+        ensure_local_models(settings.embedding_model)
+    except ModelsMissingError as exc:
+        raise SystemExit(str(exc)) from None
+    install_redaction()
     check_app_storage(settings)
     services = build_app_services(settings)
     token = write_token(settings.storage_dir)

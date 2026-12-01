@@ -91,3 +91,54 @@ def test_path_like_filename_is_harmless(service, cid) -> None:
 def test_invalid_owner_id_cannot_escape_storage(service) -> None:
     with pytest.raises(ValueError):
         service.files.save("../evil", "c", b"x")
+
+
+# ------------------------------------------- Phase 8 Task 5 (D-075): validation has a time limit
+
+import time  # noqa: E402
+
+from app.config import get_settings  # noqa: E402
+from app.ingestion.validate import Validated, validate_upload, validate_with_timeout  # noqa: E402
+from tests.helpers import crashing_validate, slow_validate  # noqa: E402
+
+PDF_HEAD = b"%PDF-1.7\n" + b"\x00" * 64
+FAST = get_settings().model_copy(update={"validate_timeout_seconds": 1.0})
+
+
+def test_a_pdf_that_hangs_validation_is_rejected() -> None:
+    start = time.monotonic()
+    with pytest.raises(UploadRejectedError, match="took longer than 1 s") as info:
+        validate_with_timeout("a.pdf", PDF_HEAD, FAST, target=slow_validate)
+    assert info.value.code == "timeout" and time.monotonic() - start < 20
+
+
+def test_a_pdf_that_crashes_the_checker_is_rejected_as_malformed() -> None:
+    with pytest.raises(UploadRejectedError) as info:
+        validate_with_timeout("a.pdf", PDF_HEAD, FAST, target=crashing_validate)
+    assert info.value.code == "malformed"
+
+
+def test_validation_errors_come_back_from_the_child_unchanged() -> None:
+    with pytest.raises(UploadRejectedError) as direct:
+        validate_upload("broken.pdf", PDF_HEAD, get_settings())
+    with pytest.raises(UploadRejectedError) as via_child:
+        validate_with_timeout("broken.pdf", PDF_HEAD, get_settings())
+    assert (via_child.value.code, str(via_child.value)) == (direct.value.code, str(direct.value))
+
+
+def test_a_real_pdf_passes_through_the_child() -> None:
+    result = validate_with_timeout("r.pdf", corpus_bytes("velmora_annual_report_2025.pdf"),
+                                   get_settings())  # fmt: skip
+    assert result.kind == "pdf" and result.page_count == 6
+
+
+def test_only_pdfs_use_a_child_process() -> None:
+    """Text and DOCX checks run in-process: a local function cannot be sent to a child."""
+    seen = []
+
+    def in_process(filename, data, settings):
+        seen.append(filename)
+        return Validated("txt", len(data), None, [])
+
+    assert validate_with_timeout("n.txt", b"hello", FAST, target=in_process).kind == "txt"
+    assert seen == ["n.txt"]

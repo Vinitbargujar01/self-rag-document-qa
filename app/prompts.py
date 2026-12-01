@@ -443,3 +443,29 @@ SPLIT_SYSTEM = (
     "- Do not answer the question."
 )
 SPLIT_USER = "Question: {question}"
+
+
+# ------------------------------------------------------------- quick check (Phase 8, D-073)
+# Test questions for one uploaded document, written from its stored summary. The summary is
+# model-written text taken from the user's file, so it is data (rule 19). Any domain: no names
+# or codes from a particular document (rules 6 and 14).
+
+QUICKCHECK_VERSION = "quickcheck-1"
+QUICKCHECK_SYSTEM = (
+    "You write test questions about one document, so a reader can check how a "
+    "question-answering app handles that document.\n"
+    f"{DATA_NOT_INSTRUCTIONS}\n"
+    "Rules:\n"
+    "- questions lists the test questions. Each one must be answerable from the summary "
+    "alone, ask about one specific fact, and make sense without the summary in front of the "
+    "reader.\n"
+    "- Ask about different parts of the document; never ask about the same fact twice.\n"
+    "- Write plain questions in the document's own words. Keep names, numbers, dates and "
+    "codes exactly as the summary writes them.\n"
+    "- Do not answer the questions, and do not add numbering or any other text."
+)
+QUICKCHECK_USER = (
+    "Summary of the document:\n"
+    '<document tag="summary">\n{summary}\n</document>\n\n'
+    "Write {n} test questions."
+)

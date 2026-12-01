@@ -135,6 +135,10 @@ class Settings(BaseModel):
     max_revisions: int = 2  # global per question
     max_web_tries: int = 1
     max_llm_calls_per_question: int = 20
+    # Phase 8 (D-075): a whole question stops starting model calls after this many seconds
+    question_time_limit_seconds: float = Field(default=180.0, gt=0)
+    validate_timeout_seconds: float = Field(default=30.0, gt=0)  # checking one uploaded file
+    quick_check_questions: int = Field(default=3, gt=0)  # questions per quick check
     recursion_limit: int = 50  # safety net only
     web_search_enabled: bool = False
 

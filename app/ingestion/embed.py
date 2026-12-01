@@ -7,6 +7,28 @@ import math
 import re
 from typing import Protocol
 
+# The files scripts/fetch_models.py downloads for the embedder; the start-up check looks for
+# exactly these, so a freshly fetched model always passes it (D-075).
+EMBEDDER_FILE_PATTERNS = ["*.json", "*.txt", "*.safetensors"]
+MODELS_MISSING = "Local models are missing. Run: uv run python scripts/fetch_models.py"
+
+
+class ModelsMissingError(RuntimeError):
+    """The local embedding model is not in the Hugging Face cache."""
+
+
+def ensure_local_models(model_name: str) -> None:
+    """Fail fast and plainly when the embedding model was never fetched (Phase 8, D-075).
+    Looks in the local cache only (no network, nothing is loaded); a new user gets one line
+    that names the fix instead of a stack trace from the first upload or question."""
+    from huggingface_hub import snapshot_download
+
+    try:
+        snapshot_download(model_name, allow_patterns=EMBEDDER_FILE_PATTERNS, local_files_only=True)
+    except Exception as exc:  # noqa: BLE001 - any failure means the model is not usable here
+        raise ModelsMissingError(MODELS_MISSING) from exc
+
+
 # BGE v1.5 recommends this instruction for short retrieval queries (not for passages).
 BGE_QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages: "
 

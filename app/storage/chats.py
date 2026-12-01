@@ -2,8 +2,9 @@
 
 Every read and write takes the owner id and filters by it (rule 20): another owner's
 conversation, or a collection that is not the owner's, is reported as not found. Chats stay
-when a document is deleted (D-014); at read time a citation to a deleted document is marked
-`deleted` and its quote is left out (the stored row is not changed; Phase 8 decides on it).
+when a document is deleted (D-014) only at this store's level; the app's delete removes the
+answers that cite the document, with their questions (`remove_answers_citing`, Phase 8, D-075).
+A citation to a document that is gone is still marked `deleted` at read time, quote left out.
 """
 
 from __future__ import annotations
@@ -33,6 +34,8 @@ class Turn:
     confidence: str | None = None
     citations: list[dict] = field(default_factory=list)
     trace: list[dict] = field(default_factory=list)
+    id: str | None = None  # the stored message's id (Phase 8, D-075); None before it is stored
+    feedback: str | None = None  # "up" | "down" | None, set on assistant answers
 
 
 class ChatStore:
@@ -144,9 +147,70 @@ class ChatStore:
                     self._read_citation(owner_id, c) for c in json.loads(r["citations_json"])
                 ],
                 trace=json.loads(r["trace_json"]),
+                id=r["id"],
+                feedback=r["feedback"],
             )
             for r in rows
         ]
+
+    def message_id(self, owner_id: str, conversation_id: str, seq: int) -> str | None:
+        """The id of one stored message of this owner's conversation (None if there is none)."""
+        row = self.db.one(
+            "SELECT id FROM messages WHERE conversation_id = ? AND seq = ? AND owner_id = ?",
+            (conversation_id, seq, owner_id),
+        )
+        return row["id"] if row else None
+
+    def set_feedback(
+        self, owner_id: str, message_id: str, value: Literal["up", "down"] | None
+    ) -> None:
+        """A thumbs up or down on an assistant answer, or None to clear it (Phase 8, D-075). It
+        sits on the answer's own row, next to its trace. An unknown message, a user message and
+        another owner's message are all reported as not found (rule 20)."""
+        if value not in ("up", "down", None):
+            raise ValueError(f"feedback must be 'up', 'down' or None, not {value!r}")
+        with self.db.tx() as con:
+            row = con.execute(
+                "SELECT 1 FROM messages WHERE id = ? AND owner_id = ? AND role = 'assistant'",
+                (message_id, owner_id),
+            ).fetchone()
+            if row is None:
+                raise ConversationNotFoundError("message not found")
+            con.execute("UPDATE messages SET feedback = ? WHERE id = ?", (value, message_id))
+
+    def remove_answers_citing(self, owner_id: str, document_id: str) -> int:
+        """Delete every assistant answer that cites the document, with the user question just
+        before it, in one transaction (D-075, rule 21). Each conversation counts what it lost
+        in `removed_answers`, so the UI can say so. Only this owner's messages are looked at.
+        Returns the number of answers removed."""
+        removed_by_conversation: dict[str, int] = {}
+        with self.db.tx() as con:
+            rows = con.execute(
+                "SELECT id, conversation_id, seq, citations_json FROM messages"
+                " WHERE owner_id = ? AND role = 'assistant' AND citations_json LIKE ?",
+                (owner_id, f"%{document_id}%"),
+            ).fetchall()
+            for row in rows:  # the LIKE only narrows; the exact check reads the citations
+                cited = json.loads(row["citations_json"])
+                if not any(c.get("document_id") == document_id for c in cited):
+                    continue
+                question = con.execute(
+                    "SELECT id, role FROM messages WHERE conversation_id = ? AND seq < ?"
+                    " ORDER BY seq DESC LIMIT 1",
+                    (row["conversation_id"], row["seq"]),
+                ).fetchone()
+                if question is not None and question["role"] == "user":
+                    con.execute("DELETE FROM messages WHERE id = ?", (question["id"],))
+                con.execute("DELETE FROM messages WHERE id = ?", (row["id"],))
+                removed_by_conversation[row["conversation_id"]] = (
+                    removed_by_conversation.get(row["conversation_id"], 0) + 1
+                )
+            for conversation_id, count in removed_by_conversation.items():
+                con.execute(
+                    "UPDATE conversations SET removed_answers = removed_answers + ? WHERE id = ?",
+                    (count, conversation_id),
+                )
+        return sum(removed_by_conversation.values())
 
     def _read_citation(self, owner_id: str, citation: dict) -> dict:
         doc = citation.get("document_id")

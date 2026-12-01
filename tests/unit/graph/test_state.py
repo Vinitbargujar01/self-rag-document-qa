@@ -31,12 +31,13 @@ D060_FIELDS = {
     "answer_kind",
 }  # fmt: skip  (4.7, 4.8: global)
 D064_FIELDS = {"standalone_question"}  # Phase 5: the condensed question (global)
+D075_FIELDS = {"deadline_at", "time_limit_s"}  # Phase 8: the question's time limit (global)
 
 
 def test_state_has_the_spec_fields_and_the_d009_extras() -> None:
     assert (
         set(get_type_hints(GraphState))
-        == SPEC_FIELDS | D009_FIELDS | D056_FIELDS | D060_FIELDS | D064_FIELDS
+        == SPEC_FIELDS | D009_FIELDS | D056_FIELDS | D060_FIELDS | D064_FIELDS | D075_FIELDS
     )
 
 
@@ -49,7 +50,7 @@ def test_every_field_is_either_per_pass_or_global() -> None:
     assert not set(PER_PASS_FIELDS) & set(GLOBAL_FIELDS)
     assert (
         set(PER_PASS_FIELDS) | set(GLOBAL_FIELDS)
-        == SPEC_FIELDS | D009_FIELDS | D056_FIELDS | D060_FIELDS | D064_FIELDS
+        == SPEC_FIELDS | D009_FIELDS | D056_FIELDS | D060_FIELDS | D064_FIELDS | D075_FIELDS
     )
 
 
@@ -100,3 +101,11 @@ def test_new_fields_are_global() -> None:  # D-060: they live for the whole ques
 def test_initial_state_records_the_first_query() -> None:  # D-007: what was searched
     s = initial_state("How long?", owner_id="o", collection_id="c")
     assert s["queries_tried"] == ["How long?"]
+
+
+def test_initial_state_has_no_deadline_unless_one_is_given() -> None:
+    plain = initial_state("q", owner_id="u1", collection_id="c1")
+    assert "deadline_at" not in plain and "time_limit_s" not in plain  # absent = no limit
+    timed = initial_state("q", owner_id="u1", collection_id="c1", deadline_at=1180.0,
+                          time_limit_s=180.0)  # fmt: skip
+    assert (timed["deadline_at"], timed["time_limit_s"]) == (1180.0, 180.0)

@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from huggingface_hub import snapshot_download  # noqa: E402
 
 from app.config import get_settings  # noqa: E402
+from app.ingestion.embed import EMBEDDER_FILE_PATTERNS  # noqa: E402
 
 # Exact names, no wildcards. A name the repo does not have is simply not downloaded.
 RERANKER_FILES = [
@@ -41,7 +42,7 @@ RERANKER_FILES = [
 
 def fetch_embedder() -> int:
     model = get_settings().embedding_model
-    path = snapshot_download(model, allow_patterns=["*.json", "*.txt", "*.safetensors"])
+    path = snapshot_download(model, allow_patterns=EMBEDDER_FILE_PATTERNS)
     size = sum(p.stat().st_size for p in Path(path).rglob("*") if p.is_file())
     print(f"{model}: {size / 1e6:.0f} MB at {path}")
     return 0

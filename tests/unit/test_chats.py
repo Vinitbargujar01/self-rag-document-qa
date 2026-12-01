@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import sqlite3
 
 import pytest
@@ -48,7 +49,8 @@ def test_turns_round_trip_in_order(store) -> None:
     store.add_turn("u1", conv, ASSISTANT)
     got = store.turns("u1", conv)
     assert [t.role for t in got] == ["user", "assistant"]
-    assert got[0] == user
+    assert got[0].id  # a stored message has an id (Phase 8, D-075); the rest round-trips
+    assert dataclasses.replace(got[0], id=None) == user
     # d1 is not in this database, so the default check reads it back as deleted (Task 1 rule)
     assert got[1].content == ASSISTANT.content and got[1].trace == ASSISTANT.trace
     assert (got[1].answer_kind, got[1].confidence) == ("verified", "high")
@@ -163,3 +165,185 @@ def test_short_turns_are_not_changed() -> None:
     assert history_window([Turn("user", "short")], max_exchanges=3, max_chars=1000) == [
         ("user", "short")
     ]
+
+
+# ------------------------------------------- Phase 8 Task 2 (D-075): delete removes answers
+
+
+def cite(doc: str, quote: str = "q") -> dict:
+    return {"document_id": doc, "file_name": f"{doc}.txt", "locator": "p.1", "quote": quote}
+
+
+def cited_exchange(store, conv, question: str, answer: str, docs: list[str], owner="u1") -> None:
+    store.add_exchange(
+        owner, conv, Turn("user", question),
+        Turn("assistant", answer, answer_kind="verified", citations=[cite(d) for d in docs]),
+    )  # fmt: skip
+
+
+def test_remove_answers_citing_removes_the_answer_and_its_question(store) -> None:
+    conv = store.create_conversation("u1", "c1", "t")
+    cited_exchange(store, conv, "q about d1", "a1", ["d1"])
+    cited_exchange(store, conv, "q about d2", "a2", ["d2"])
+    cited_exchange(store, conv, "hello", "hi", [])
+    assert store.remove_answers_citing("u1", "d1") == 1
+    assert [t.content for t in store.turns("u1", conv)] == ["q about d2", "a2", "hello", "hi"]
+    assert store.conversation("u1", conv)["removed_answers"] == 1
+
+
+def test_an_answer_citing_deleted_and_kept_documents_is_removed(store) -> None:
+    conv = store.create_conversation("u1", "c1", "t")
+    cited_exchange(store, conv, "q both", "a both", ["d1", "d2"])
+    cited_exchange(store, conv, "q only d2", "a d2", ["d2"])
+    assert store.remove_answers_citing("u1", "d1") == 1
+    assert [t.content for t in store.turns("u1", conv)] == ["q only d2", "a d2"]
+
+
+def test_removal_is_scoped_to_the_owner(store) -> None:
+    mine = store.create_conversation("u1", "c1", "t")
+    other_db_owner = "u2"
+    add_collection(store.db, other_db_owner, "cu2")
+    theirs = store.create_conversation(other_db_owner, "cu2", "t")
+    cited_exchange(store, mine, "q", "a", ["d1"])
+    cited_exchange(store, theirs, "q", "a", ["d1"], owner=other_db_owner)
+    assert store.remove_answers_citing("u1", "d1") == 1
+    assert len(store.turns(other_db_owner, theirs)) == 2  # another owner's chat is untouched
+
+
+def test_removed_count_adds_up_and_ignores_text_that_only_mentions_the_id(store) -> None:
+    conv = store.create_conversation("u1", "c1", "t")
+    mention = Turn("assistant", "d1 is not cited here", answer_kind="verified")
+    store.add_exchange("u1", conv, Turn("user", "about d1 please"), mention)
+    cited_exchange(store, conv, "q1", "a1", ["d1"])
+    cited_exchange(store, conv, "q2", "a2", ["d1"])
+    assert store.remove_answers_citing("u1", "d1") == 2
+    assert store.remove_answers_citing("u1", "d1") == 0
+    assert store.conversation("u1", conv)["removed_answers"] == 2
+    assert len(store.turns("u1", conv)) == 2  # the text-only mention stays
+
+
+def test_history_and_listing_work_with_gaps_in_seq(store) -> None:
+    conv = store.create_conversation("u1", "c1", "t")
+    cited_exchange(store, conv, "q1", "a1", ["d1"])
+    cited_exchange(store, conv, "q2", "a2", ["d2"])
+    store.remove_answers_citing("u1", "d1")  # seq 1 and 2 are gone
+    cited_exchange(store, conv, "q3", "a3", ["d2"])  # the next seq is max + 1
+    turns = store.turns("u1", conv)
+    assert [t.content for t in turns] == ["q2", "a2", "q3", "a3"]
+    window = history_window(turns, max_exchanges=5, max_chars=100)
+    assert [c for _, c in window] == ["q2", "a2", "q3", "a3"]
+    assert [c["id"] for c in store.list_conversations("u1", "c1")] == [conv]
+
+
+def test_an_answer_finished_after_the_delete_shows_the_citation_as_deleted(tmp_path) -> None:
+    """Review Focus 1: a question that was already running when its document was deleted
+    stores an answer that cites the gone document; it is shown with the quote left out."""
+    db = Database(tmp_path / "app.sqlite")
+    add_collection(db, "u1", "c1")
+    gone = ChatStore(db, document_exists=lambda owner, doc: False)
+    conv = gone.create_conversation("u1", "c1", "t")
+    cited_exchange(gone, conv, "q", "a", ["d1"])
+    [_, answer] = gone.turns("u1", conv)
+    assert answer.citations[0]["deleted"] is True and answer.citations[0]["quote"] == ""
+
+
+def test_the_migration_adds_removed_answers_to_an_old_database(tmp_path) -> None:
+    path = tmp_path / "old.sqlite"
+    con = sqlite3.connect(path)
+    con.execute(
+        "CREATE TABLE conversations (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL,"
+        " collection_id TEXT NOT NULL, title TEXT NOT NULL, created_at REAL NOT NULL,"
+        " updated_at REAL NOT NULL)"
+    )
+    con.execute("INSERT INTO conversations VALUES ('c', 'u1', 'x', 't', 1, 1)")
+    con.commit()
+    con.close()
+    db = Database(path)
+    assert db.one("SELECT removed_answers FROM conversations WHERE id = 'c'")[0] == 0
+
+
+def test_a_quote_that_mentions_the_id_is_not_a_citation_of_it(store) -> None:
+    conv = store.create_conversation("u1", "c1", "t")
+    store.add_exchange("u1", conv, Turn("user", "q"),
+                       Turn("assistant", "a", answer_kind="verified",
+                            citations=[cite("d2", quote="see d1 for details")]))  # fmt: skip
+    assert store.remove_answers_citing("u1", "d1") == 0
+    assert len(store.turns("u1", conv)) == 2
+
+
+# ------------------------------------------- Phase 8 Task 9 (D-075): feedback on answers
+
+from app.storage.chats import ConversationNotFoundError  # noqa: E402
+
+
+def traced_exchange(store, conv, owner="u1") -> None:
+    store.add_exchange(
+        owner, conv, Turn("user", "q"),
+        Turn("assistant", "a", answer_kind="verified", citations=[cite("d1")],
+             trace=[{"node": "analyze_query", "decision": "lookup"}]),
+    )  # fmt: skip
+
+
+def test_turns_carry_a_unique_id_and_no_feedback_at_first(store) -> None:
+    conv = store.create_conversation("u1", "c1", "t")
+    traced_exchange(store, conv)
+    turns = store.turns("u1", conv)
+    assert all(t.id for t in turns) and len({t.id for t in turns}) == 2
+    assert all(t.feedback is None for t in turns)
+
+
+def test_feedback_set_change_and_clear(store) -> None:
+    conv = store.create_conversation("u1", "c1", "t")
+    traced_exchange(store, conv)
+    mid = store.turns("u1", conv)[1].id
+    for value in ("up", "down", None):
+        store.set_feedback("u1", mid, value)
+        assert store.turns("u1", conv)[1].feedback == value
+
+
+def test_feedback_is_stored_with_the_answer_and_its_trace(store) -> None:
+    conv = store.create_conversation("u1", "c1", "t")
+    traced_exchange(store, conv)
+    mid = store.turns("u1", conv)[1].id
+    store.set_feedback("u1", mid, "down")
+    answer = store.turns("u1", conv)[1]
+    assert answer.feedback == "down" and answer.trace == [
+        {"node": "analyze_query", "decision": "lookup"}
+    ]
+    assert answer.citations and answer.content == "a"
+
+
+def test_feedback_is_refused_for_user_messages_other_owners_and_unknown_ids(store) -> None:
+    add_collection(store.db, "u2", "cu2")
+    conv = store.create_conversation("u1", "c1", "t")
+    traced_exchange(store, conv)
+    user_id, answer_id = (t.id for t in store.turns("u1", conv))
+    for owner, message in (("u1", user_id), ("u2", answer_id), ("u1", "no-such-id")):
+        with pytest.raises(ConversationNotFoundError):
+            store.set_feedback(owner, message, "up")
+    assert all(t.feedback is None for t in store.turns("u1", conv))  # nothing was written
+
+
+def test_a_feedback_value_other_than_up_down_or_none_is_refused(store) -> None:
+    conv = store.create_conversation("u1", "c1", "t")
+    traced_exchange(store, conv)
+    mid = store.turns("u1", conv)[1].id
+    with pytest.raises(ValueError):
+        store.set_feedback("u1", mid, "sideways")
+    assert store.turns("u1", conv)[1].feedback is None
+
+
+def test_the_migration_adds_feedback_to_an_old_messages_table(tmp_path) -> None:
+    path = tmp_path / "old.sqlite"
+    con = sqlite3.connect(path)
+    con.execute(
+        "CREATE TABLE messages (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL,"
+        " owner_id TEXT NOT NULL, seq INTEGER NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL,"
+        " standalone_question TEXT, answer_kind TEXT, confidence TEXT,"
+        " citations_json TEXT NOT NULL DEFAULT '[]', trace_json TEXT NOT NULL DEFAULT '[]',"
+        " created_at REAL NOT NULL)"
+    )
+    con.commit()
+    con.close()
+    db = Database(path)
+    assert "feedback" in {r["name"] for r in db.query("PRAGMA table_info(messages)")}

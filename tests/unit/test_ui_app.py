@@ -563,3 +563,177 @@ def test_injected_text_in_a_source_is_escaped() -> None:
     at.chat_input[0].set_value("q").run()
     body = texts(at)
     assert ":red-badge[fake" not in body and "red\\-badge\\[fake" in body  # plain() escapes
+
+
+# ------------------------------------------- Phase 8 Task 2 (D-075): removed answers note
+
+
+class RemovedClient(FakeClient):
+    def __init__(self, removed):
+        super().__init__(key_source="env")
+        self.removed = removed
+
+    def conversations(self, cid):
+        row = {"id": "conv1", "title": "earlier question", "collection_id": cid}
+        if self.removed is not None:
+            row["removed_answers"] = self.removed
+        return [row]
+
+
+def chat_tab_text(client) -> str:
+    return texts(run(client))
+
+
+@pytest.mark.parametrize(
+    ("removed", "expected"),
+    [(2, "2 answers removed: their source was deleted."),
+     (1, "1 answer removed: their source was deleted.")],
+)  # fmt: skip
+def test_conversation_shows_how_many_answers_were_removed(removed, expected) -> None:
+    assert expected in chat_tab_text(RemovedClient(removed))
+
+
+@pytest.mark.parametrize("removed", [0, None])
+def test_conversation_shows_no_note_when_nothing_was_removed(removed) -> None:
+    assert "removed: their source was deleted" not in chat_tab_text(RemovedClient(removed))
+
+
+# ------------------------------------------- Phase 8 Task 6 (D-075): the question's time limit
+
+
+def test_ui_waits_longer_than_the_slowest_gap_between_two_events() -> None:
+    """The question streams one event per step, so the UI's wait is a read timeout between two
+    events, not a total. The slowest step is one model call that is retried: every attempt may
+    time out, with backoff between attempts (up to +25% jitter) and a rate-limit wait before
+    each call (group 8.1 review, Important 2)."""
+    from app.config import get_settings
+    from app.ui.client import QUESTION_TIMEOUT
+
+    s = get_settings()
+    attempts = s.max_llm_retries + 1
+    backoff = sum(
+        min(s.backoff_base_seconds * 2**i, s.backoff_max_seconds) * 1.25
+        for i in range(s.max_llm_retries)
+    )
+    rate_wait = 60.0  # the limiter holds a call back for at most one minute window
+    slowest_gap = attempts * s.llm_timeout_seconds + backoff + rate_wait
+    assert slowest_gap <= QUESTION_TIMEOUT
+
+
+def test_a_timed_out_answer_is_labelled_took_too_long_not_not_found() -> None:
+    reply = {**VERIFIED, "answer": "This question took longer than the time limit (180 s).",
+             "answer_kind": "timeout", "confidence": "low", "citations": []}  # fmt: skip
+    at = run(FakeClient(key_source="ui", events=[("answer", reply)]))
+    at.chat_input[0].set_value("q").run()
+    body = texts(at).lower()
+    assert "took too long" in body and "not found in the documents" not in body
+
+
+# ------------------------------------------- Phase 8 Task 9 (D-075): feedback on answers
+
+
+class FeedbackClient(FakeClient):
+    def __init__(self, stored=None):
+        super().__init__(key_source="env")
+        self.stored = stored
+        self._messages = [
+            {"role": "user", "content": "q", "id": "m1", "feedback": None},
+            {**VERIFIED, "role": "assistant", "content": VERIFIED["answer"], "id": "m2",
+             "feedback": stored},
+        ]  # fmt: skip
+
+    def set_feedback(self, message_id, value):
+        self.calls.append(("set_feedback", message_id, value))
+        return {"id": message_id, "feedback": value}
+
+
+@pytest.mark.parametrize(("stored", "expected"), [("up", 1), ("down", 0), (None, None)])
+def test_answer_shows_feedback_control_with_stored_value(stored, expected) -> None:
+    at = run(FeedbackClient(stored))
+    controls = at.feedback
+    assert len(controls) == 1  # one per assistant answer, none under the user's question
+    assert controls[0].value == expected
+
+
+def test_clicking_thumbs_saves_the_feedback_for_that_answer() -> None:
+    client = FeedbackClient(None)
+    at = run(client)
+    at.feedback[0].set_value(1).run()  # thumbs up
+    assert ("set_feedback", "m2", "up") in client.calls
+    at.feedback[0].set_value(0).run()  # changed to thumbs down
+    assert ("set_feedback", "m2", "down") in client.calls
+
+
+# ------------------------------------------- Phase 8 Task 11 (D-075): the quick check button
+
+ROWS = [
+    {"question": "How often is the seal replaced?", "outcome": "answered",
+     "answer": "Every year.", "citations": []},
+    {"question": "Who wrote it?", "outcome": "not found", "answer": "Not found.", "citations": []},
+]  # fmt: skip
+
+
+class QuickCheckClient(FakeClient):
+    def __init__(self, summary_status="done", key_source="env"):
+        super().__init__(key_source=key_source)
+        self.summary_status = summary_status
+
+    def documents(self, cid):
+        return [{"id": "d1", "file_name": "manual.docx", "status": "ready", "chunks": 5,
+                 "summary_status": self.summary_status, "error": None, "kind": "docx",
+                 "created_at": 1.0}]  # fmt: skip
+
+    def report(self, doc_id):
+        return {"file_name": "manual.docx", "pages": 3}
+
+    def summary_estimate(self, doc_id):
+        return {"estimate": 1, "max_requests": 1}
+
+    def quick_check_estimate(self, doc_id):
+        self.calls.append(("quick_check_estimate", doc_id))
+        return {"questions": 3, "max_requests": 61, "typical_requests": 16, "summary_ready": True}
+
+    def quick_check(self, doc_id):
+        self.calls.append(("quick_check", doc_id))
+        return {"rows": ROWS}
+
+
+def quick_button(at):
+    return [b for b in at.button if b.key == "quickcheck_d1"]
+
+
+def test_quick_check_button_shows_estimate_before_running() -> None:
+    client = QuickCheckClient()
+    at = run(client)
+    [button] = quick_button(at)
+    assert "at most 61 requests" in button.label and "about 16" in button.label
+    assert not [c for c in client.calls if c[0] == "quick_check"]  # nothing ran yet
+    button.click().run()
+    assert ("quick_check", "d1") in client.calls
+    body = texts(at)
+    assert "How often is the seal replaced?" in body and "Every year." in body
+    assert "answered" in body and "not found" in body
+
+
+def test_quick_check_is_disabled_without_a_key() -> None:
+    at = run(QuickCheckClient(key_source="none"))
+    [button] = quick_button(at)
+    assert button.disabled
+
+
+def test_quick_check_asks_for_the_summary_first() -> None:
+    client = QuickCheckClient(summary_status="skipped")
+    at = run(client)
+    assert not quick_button(at)
+    assert "Make the summary first" in texts(at)
+    assert not [c for c in client.calls if c[0].startswith("quick_check")]  # not even the estimate
+
+
+def test_a_failed_quick_check_shows_the_plain_message() -> None:
+    class Failing(QuickCheckClient):
+        def quick_check(self, doc_id):
+            raise ApiError(503, "ProviderUnavailableError", "high demand", None)
+
+    at = run(Failing())
+    quick_button(at)[0].click().run()
+    assert "Google is busy right now" in texts(at)

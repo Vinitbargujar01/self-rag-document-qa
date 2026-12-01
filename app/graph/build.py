@@ -13,6 +13,8 @@ rewrite_question -> retrieve; fallback -> END (SPEC.md:40).
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 from typing import Literal
@@ -81,6 +83,8 @@ class GraphDeps:
     # D-046/D-051: neighbor expansion + context budget on the relevant chunks; None = the
     # relevant chunks as graded (closed runners and older tests); the app wires the builder
     context: ContextBuilder | None = None
+    # D-075: the clock the question's time limit is read from; the chat service sets the deadline
+    clock: Callable[[], float] = time.monotonic
 
 
 def build_graph(
@@ -150,12 +154,13 @@ def build_graph(
         "max_rewrites": deps.max_rewrites,
         "max_llm_calls": deps.max_llm_calls,
         "room": pass_calls(deps.grading_mode, deps.k),
+        "now": deps.clock,
     }
     g.add_node("is_sup", partial(is_sup, llm=deps.llm, prompt=deps.issup_prompt))
     g.add_node("revise_answer", partial(revise_answer, llm=deps.llm))
     g.add_node("is_use", partial(is_use, llm=deps.llm))
     g.add_node("rewrite_question", partial(rewrite_question, llm=deps.llm))
-    g.add_node("fallback", partial(fallback, max_revisions=deps.max_revisions))
+    g.add_node("fallback", partial(fallback, max_revisions=deps.max_revisions, now=deps.clock))
     g.add_conditional_edges(
         "is_relevant",
         partial(route_after_is_relevant, **caps),

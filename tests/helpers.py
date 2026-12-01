@@ -10,3 +10,29 @@ def slow_parse(path, kind):
 
 def crashing_parse(path, kind):
     raise ValueError("boom")
+
+
+# Phase 8 Task 5 (D-075): top-level helpers for the child-process runner and validation.
+
+
+def add(a, b):
+    return a + b
+
+
+def raise_value_error(message):
+    raise ValueError(message)
+
+
+def die(code):
+    import os
+
+    os._exit(code)  # the process ends without sending a result, like a native-library crash
+
+
+def slow_validate(filename, data, settings):
+    time.sleep(30)
+    raise AssertionError("should have been killed by the timeout")
+
+
+def crashing_validate(filename, data, settings):
+    die(3)

@@ -102,3 +102,90 @@ def test_a_delete_during_a_running_job_leaves_nothing_behind(settings, tokenizer
     assert svc.db.count_document_rows(doc) == dict.fromkeys(DOCUMENT_TABLES, 0)
     assert svc.vectors.count("local", cid, doc) == 0
     assert svc.db.one("SELECT 1 FROM chunks_fts WHERE document_id = ?", (doc,)) is None
+
+
+# ------------------------------------------- Phase 8 Task 2 (D-075): chats and the app cache
+
+import logging  # noqa: E402
+import sqlite3  # noqa: E402
+
+from app.keys import ApiKeys  # noqa: E402
+from app.llm import LLMClient, UsageStore  # noqa: E402
+from app.storage.chats import Turn  # noqa: E402
+from app.wiring import app_settings, build_app_services  # noqa: E402
+from tests.api_helpers import AppBackend, build_client  # noqa: E402
+from tests.conftest import FakeClock, make_service  # noqa: E402
+
+
+def ready_document(client, name="px114_maintenance_log.txt") -> tuple[str, str]:
+    cid = client.post("/collections", json={"name": "c"}).json()["id"]
+    res = client.post(
+        f"/collections/{cid}/documents",
+        params={"filename": name},
+        content=corpus_bytes(name),
+        headers={"Content-Type": "application/octet-stream"},
+    )
+    doc_id = res.json()["document_id"]
+    for _ in range(600):
+        docs = client.get(f"/collections/{cid}/documents").json()
+        if docs and docs[0]["status"] in ("ready", "failed"):
+            break
+        import time
+
+        time.sleep(0.05)
+    return cid, doc_id
+
+
+def cited(doc_id: str) -> list[dict]:
+    return [{"document_id": doc_id, "file_name": "x.txt", "locator": "l.1", "quote": "text"}]
+
+
+def test_delete_removes_answers_citing_the_document_and_their_questions(settings, tokenizer):
+    client, services, _ = build_client(settings, tokenizer)
+    cid, doc_id = ready_document(client)
+    store = services.chats.store
+    conv = store.create_conversation("local", cid, "chat")
+    store.add_exchange("local", conv, Turn("user", "what happened?"),
+                       Turn("assistant", "an outage", answer_kind="verified",
+                            citations=cited(doc_id)))  # fmt: skip
+    store.add_exchange("local", conv, Turn("user", "hello"),
+                       Turn("assistant", "hi there", answer_kind=None))  # fmt: skip
+    res = client.delete(f"/documents/{doc_id}")
+    assert res.status_code == 200 and res.json()["answers_removed"] == 1
+    kept = [m["content"] for m in client.get(f"/conversations/{conv}/messages").json()]
+    assert kept == ["hello", "hi there"]
+    listed = client.get(f"/collections/{cid}/conversations").json()
+    assert listed[0]["removed_answers"] == 1
+
+
+def test_delete_clears_the_app_cache_and_keeps_the_counter(settings, tokenizer, tmp_path):
+    s = app_settings(
+        settings.model_copy(update={"max_llm_retries": 0, "usage_db_path": tmp_path / "u.sqlite"})
+    )
+    keys = ApiKeys()
+    llm = LLMClient(s, UsageStore(s.usage_db_path), AppBackend(), FakeClock(), keys=keys)
+    ingestion = make_service(s, tokenizer, llm, auto_summarize=False)
+    services = build_app_services(s, ingestion=ingestion, llm=llm, keys=keys)
+    cid = ingestion.create_collection("local", "c")
+    doc = ingestion.upload("local", cid, "n.md", corpus_bytes("lake_orvane_field_notes.md"))
+    ingestion.process_pending()
+    llm.cache_store.cache_put("k1", "m", "answer about the lake", 1, 1)
+    llm.usage.cache_put("shared-key", "m", "stays", 1, 1)  # the usage file: never cleared
+    result = services.delete_document("local", doc.document_id)
+    assert result["cache_rows_cleared"] == 1
+    con = sqlite3.connect(s.llm_cache_path)
+    assert con.execute("SELECT COUNT(*) FROM llm_cache").fetchone()[0] == 0
+    con.close()
+    con = sqlite3.connect(s.usage_db_path)
+    assert con.execute("SELECT COUNT(*) FROM llm_cache").fetchone()[0] == 1  # not the app cache
+    con.close()
+
+
+def test_delete_with_a_shared_cache_still_deletes_and_warns(settings, tokenizer, caplog):
+    client, services, _ = build_client(settings, tokenizer)  # cache = the usage file: refused
+    cid, doc_id = ready_document(client)
+    with caplog.at_level(logging.WARNING):
+        res = client.delete(f"/documents/{doc_id}")
+    assert res.status_code == 200 and res.json()["cache_rows_cleared"] == 0
+    assert client.get(f"/collections/{cid}/documents").json() == []
+    assert "cache" in caplog.text.lower()

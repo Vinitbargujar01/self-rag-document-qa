@@ -9,6 +9,7 @@ gone from relevant_docs). The caller builds the graph with condense_on_error="co
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
@@ -38,6 +39,7 @@ class ChatReply:
     standalone_question: str
     trace: list[dict]
     llm_calls: int = 0  # every LLM call of the question, cached or not
+    message_id: str | None = None  # the stored answer's id, so the UI can attach feedback
 
 
 def lookup_from_records(records: Iterable[ChunkRecord]) -> ChunkLookup:
@@ -84,9 +86,11 @@ class ChatService:
         lookup: ChunkLookup,
         *,
         list_documents: ListDocuments,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.store, self.graph, self.settings = store, graph, settings
         self.lookup, self.list_documents = lookup, list_documents
+        self.clock = clock  # the question's time limit runs on this clock (D-075)
 
     def start(self, owner_id: str, collection_id: str, first_question: str) -> str:
         return self.store.create_conversation(owner_id, collection_id, first_question[:TITLE_CHARS])
@@ -135,6 +139,8 @@ class ChatService:
             collection_id=collection_id,
             doc_ids=doc_ids,
             chat_history=window,
+            deadline_at=self.clock() + self.settings.question_time_limit_seconds,
+            time_limit_s=self.settings.question_time_limit_seconds,
         )
         out: GraphState = start
         sent = 0
@@ -148,7 +154,7 @@ class ChatService:
         citations = citations_from(out, owner_id, self.lookup)
         trace = [dict(e) for e in out.get("trace") or []]
         answer = out.get("answer") or ""
-        self.store.add_exchange(
+        _, answer_seq = self.store.add_exchange(
             owner_id,
             conversation_id,
             Turn("user", question, standalone_question=standalone),
@@ -172,5 +178,6 @@ class ChatService:
                 standalone,
                 trace,
                 out.get("llm_calls", 0),
+                self.store.message_id(owner_id, conversation_id, answer_seq),
             ),
         )
