@@ -180,3 +180,143 @@ def test_the_questions_cost_one_request_before_the_graph_runs(answer_llm) -> Non
     graph = FakeGraph()
     _, backend = run(answer_llm, graph)
     assert [name for name, _ in backend.calls] == ["TestQuestions"]  # the graph is a fake
+
+
+# ------------------------------------------- Phase 8 Task 12 (D-075): the live check script
+
+from scripts import demo_quickcheck as demo  # noqa: E402
+from tests.api_helpers import KEY_A, build_client  # noqa: E402
+from tests.conftest import corpus_bytes  # noqa: E402
+
+TXT = "px114_maintenance_log.txt"
+
+
+def ready_services(settings, tokenizer, *, summarize=True, key=True):
+    """Real services over fakes with one document in the collection "mine"."""
+    client, services, backend = build_client(settings, tokenizer)
+    cid = client.post("/collections", json={"name": "mine"}).json()["id"]
+    stream = {"Content-Type": "application/octet-stream"}
+    res = client.post(f"/collections/{cid}/documents", params={"filename": TXT},
+                      content=corpus_bytes(TXT), headers=stream)  # fmt: skip
+    doc_id = res.json()["document_id"]
+    for _ in range(600):
+        if client.get(f"/collections/{cid}/documents").json()[0]["status"] in ("ready", "failed"):
+            break
+        import time
+
+        time.sleep(0.05)
+    client.put("/settings/api-key", json={"key": KEY_A})  # a key, to summarize
+    if summarize:
+        assert client.post(f"/documents/{doc_id}/summarize").json() == {"summary_status": "done"}
+    if not key:
+        client.delete("/settings/api-key")
+    return services, backend
+
+
+ARGS = ["--document", TXT, "--collection", "mine"]
+
+
+def test_demo_dry_run_sends_nothing(settings, tokenizer, capsys) -> None:
+    services, backend = ready_services(settings, tokenizer)
+    sent = services.llm.requests_sent
+    assert demo.main([*ARGS, "--dry-run"], services=services) == 0
+    assert services.llm.requests_sent == sent and backend.keys_used[-1:] == [
+        KEY_A
+    ]  # only the summary
+    out = capsys.readouterr().out
+    assert "at most 61 requests" in out and "about 16" in out and "today:" in out
+
+
+def test_a_document_without_a_summary_is_refused_in_both_modes(settings, tokenizer, capsys) -> None:
+    services, _ = ready_services(settings, tokenizer, summarize=False)
+    assert demo.main([*ARGS, "--dry-run"], services=services) == 2
+    assert demo.main([*ARGS, "--max-requests", "61"], services=services) == 2
+    assert "Make the summary first" in capsys.readouterr().out
+
+
+def test_an_unknown_document_or_collection_is_reported_plainly(settings, tokenizer, capsys) -> None:
+    services, _ = ready_services(settings, tokenizer)
+    assert demo.main(["--document", "nope.pdf", "--collection", "mine", "--dry-run"],
+                     services=services) == 2  # fmt: skip
+    assert (
+        demo.main(["--document", TXT, "--collection", "nope", "--dry-run"], services=services) == 2
+    )
+    assert "Traceback" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("kw", "fragment"),
+    [({"retries": 3}, "SELFRAG_MAX_LLM_RETRIES=0"),
+     ({"max_requests": None}, "--max-requests"),
+     ({"max_requests": 60}, "at least 61"),
+     ({"max_requests": 61, "used": 400}, "remaining today"),
+     ({"has_key": False}, "no API key")],
+)  # fmt: skip
+def test_a_live_run_is_refused_unless_every_condition_holds(kw, fragment) -> None:
+    from app.config import get_settings
+
+    base = {"retries": 0, "max_requests": 61, "used": 45, "has_key": True}
+    args = {**base, **kw}
+    settings = get_settings().model_copy(update={"max_llm_retries": args["retries"]})
+    with pytest.raises(ValueError, match=fragment):
+        demo.check_live_allowed(settings, args["max_requests"], requests_today=args["used"],
+                                budget=450, has_key=args["has_key"])  # fmt: skip
+
+
+def test_a_live_run_with_every_condition_met_is_allowed() -> None:
+    from app.config import get_settings
+
+    settings = get_settings().model_copy(update={"max_llm_retries": 0})
+    demo.check_live_allowed(settings, 61, requests_today=45, budget=450, has_key=True)
+
+
+def test_the_live_run_prints_each_row_and_the_requests_it_sent(settings, tokenizer, capsys) -> None:
+    services, _ = ready_services(settings, tokenizer)
+    before = services.llm.requests_sent
+    assert demo.main([*ARGS, "--max-requests", "61"], services=services) == 0
+    out = capsys.readouterr().out
+    assert "Which documents are here?" in out and "What is in the log?" in out
+    sent = services.llm.requests_sent - before
+    assert sent >= 4 and f"requests sent: {sent}" in out  # 1 for the questions, 1+ per question
+    assert KEY_A not in out
+
+
+def test_the_live_run_stops_at_the_first_failure_and_prints_the_message(
+    settings, tokenizer, capsys
+) -> None:
+    services, _ = ready_services(settings, tokenizer)
+
+    class Down:
+        def invoke(self, state):
+            raise RuntimeError("HTTP 503 UNAVAILABLE: high demand")
+
+    services.graph = Down()
+    assert demo.main([*ARGS, "--max-requests", "61"], services=services) == 1
+    out = capsys.readouterr().out
+    assert "STOPPED" in out and "503 UNAVAILABLE" in out and "Traceback" not in out
+
+
+def test_capped_graph_refuses_to_start_a_question_past_the_cap(settings, tokenizer) -> None:
+    services, _ = ready_services(settings, tokenizer)
+
+    class Counting:
+        invoked = 0
+
+        def invoke(self, state):
+            Counting.invoked += 1
+            return {"answer_kind": "verified", "answer": "ok"}
+
+    capped = demo.CappedGraph(Counting(), services.llm, cap=services.llm.requests_sent + 1)
+    capped.invoke({})  # room for one more request: allowed
+    services.llm.requests_sent += 1  # a request was sent: the cap is reached
+    with pytest.raises(demo.CapReachedError, match="cap"):
+        capped.invoke({})
+    assert Counting.invoked == 1
+
+
+def test_the_benchmark_storage_folder_is_refused() -> None:
+    from app.config import PROJECT_ROOT, get_settings
+
+    benchmark = get_settings().model_copy(update={"storage_dir": PROJECT_ROOT / "storage"})
+    with pytest.raises(RuntimeError, match="storage"):
+        demo.check_demo_storage(benchmark)

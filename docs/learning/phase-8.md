@@ -98,6 +98,18 @@ Start the app (`scripts/run_app.sh`), open a conversation that has answers (a ke
 - Tests: `tests/unit/test_quickcheck.py`, `tests/integration/test_api.py`, `tests/security/test_api.py` (another owner's document), `tests/unit/test_ui_app.py`; eight safeguards mutation-checked (key, summary, stop-at-error, one document, deadline, redaction, disabled button, summary hint).
 - **Known limit:** the check is one request that returns when every question is done (typically 1 to 2 minutes), so the UI shows a spinner with no per-question progress.
 
+### Task 12: the live check script (built and dry-run, 0 requests; the live run needs the owner's yes)
+- `scripts/demo_quickcheck.py --document NAME (--dry-run | --max-requests N)`, run with `SELFRAG_STORAGE_DIR=appdata`. It refuses the benchmark's `storage/`, and a live run is refused unless: retries are 0, a cap is given, the cap is **at least 61** (one question can use up to its call limit, so a lower cap could not be kept) and fits what is left of today's budget, and a key is present (the key is never printed). `CappedGraph` also refuses to start another question once the run's cap is reached. The first question that fails stops the run (D-043) and Google's status and message are printed. Exit codes: 0 done, 1 stopped at a failure, 2 refused (nothing sent).
+- Tests: 13 in `tests/unit/test_quickcheck.py` (the dry run, every refusal, a full run with a fake model, a stop at a failure, the cap, the storage guard); ten guards mutation-checked.
+- **Dry run on the real data (2026-12-01, 0 requests, keys unset):** `halcyon7_user_manual.docx`, collection `benchmark`: questions 3; **at most 61 requests, typically about 16**; today 45 of 450 used, so **at most 106 of 450** after the run. "dry run: nothing was sent"; usage was 45 of 450 before and after, and the evidence digests are unchanged.
+- **Live run (the owner's separate yes; the owner runs it in Terminal; at most 61 requests):**
+
+      cd /Users/vinitbargujar/Downloads/VINIT/Self_Rag_Project
+      HF_HUB_OFFLINE=1 SELFRAG_MAX_LLM_RETRIES=0 SELFRAG_STORAGE_DIR=appdata uv run --env-file .env python scripts/demo_quickcheck.py --document halcyon7_user_manual.docx --max-requests 61
+
+  Do not use the app or the key elsewhere while it runs. Expect about 1 to 2 minutes. A good result: three rows (each `[answered]`, `[partly answered]` or `[not found]`), `requests sent: N` with N typically around 16 and never above 61, and exit code 0.
+- **Live result:** (filled in after the run)
+
 ## Checkpoint questions
 (three questions, answers withheld, at the end of the phase)
 
