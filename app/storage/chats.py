@@ -212,6 +212,23 @@ class ChatStore:
                 )
         return sum(removed_by_conversation.values())
 
+    def cites_missing_document(self, owner_id: str, citations: list[dict]) -> bool:
+        """True when any citation names a document of this owner that no longer exists."""
+        return any(
+            c.get("document_id") is not None
+            and not self._document_exists(owner_id, c["document_id"])
+            for c in citations
+        )
+
+    def note_removed(self, owner_id: str, conversation_id: str, count: int = 1) -> None:
+        """Counts answers that were dropped before they were stored (shown by the UI)."""
+        with self.db.tx() as con:
+            con.execute(
+                "UPDATE conversations SET removed_answers = removed_answers + ?"
+                " WHERE id = ? AND owner_id = ?",
+                (count, conversation_id, owner_id),
+            )
+
     def _read_citation(self, owner_id: str, citation: dict) -> dict:
         doc = citation.get("document_id")
         if doc is not None and not self._document_exists(owner_id, doc):

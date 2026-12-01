@@ -95,8 +95,12 @@ class AppServices:
         chunks, vectors and summary (ingestion), the chat answers that cite it with their
         questions, and the app's model cache. A cache that is the shared usage file is not
         cleared: the delete still completes, with a warning (the document is already gone)."""
-        self.ingestion.delete_document(owner_id, document_id)
+        # The order lets a failed delete be run again (D-076): the ownership check first (an
+        # unknown id removes nothing), then the chat cleanup, which is safe to repeat, and only
+        # then the document itself. If the cleanup fails, the document is still there.
+        self.ingestion.collection_of(owner_id, document_id)
         answers = self.chats.store.remove_answers_citing(owner_id, document_id)
+        self.ingestion.delete_document(owner_id, document_id)
         try:
             cleared = self.llm.clear_cache()
         except CacheScopeError:

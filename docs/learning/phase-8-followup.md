@@ -36,6 +36,12 @@ A context variable set by the caller before `graph.stream` or `graph.invoke` rea
 - `scripts/demo_quickcheck.py`: output uses `errors="replace"`, so a console that cannot encode a character (a file name with an accent on an ASCII terminal) prints a `?` instead of crashing the report; a comment says the request cap is guaranteed by the design, and the `CappedGraph` check is only a second guard.
 - Tests: half-finished download (both missing-file cases), unpicklable child error, ASCII console; four parts mutation-checked (one survivor found and closed: weights without `config.json`).
 
+### Task 5 (offline, 0 requests): a delete that can be retried, and no new text for a deleted document
+- `app/wiring.py`: `delete_document` now checks ownership first (an unknown id is a 404 and removes no answers), then removes the chat answers that cite the document (safe to repeat), then deletes the document, then clears the cache. Before, the document was deleted first, so a failure in the chat cleanup left answers citing a document that was already gone and a retry got a 404.
+- `app/storage/chats.py`: `cites_missing_document(owner_id, citations)` and `note_removed(owner_id, conversation_id, count)`.
+- `app/chat.py`: if the finished answer cites a document that no longer exists (deleted while the question ran, after the delete's chat cleanup), the exchange is **not stored**, the conversation counts one removed answer, and the reply is still returned without a message id.
+- Tests: a failing cleanup leaves the document and a retry succeeds; an unknown id removes nothing; a document deleted mid-question is not stored; normal answers are stored as before. Five parts mutation-checked.
+
 ## Group B: twelve of the nineteen Minor findings
 (filled in as the tasks are done)
 

@@ -154,6 +154,16 @@ class ChatService:
         citations = citations_from(out, owner_id, self.lookup)
         trace = [dict(e) for e in out.get("trace") or []]
         answer = out.get("answer") or ""
+        if self.store.cites_missing_document(owner_id, citations):
+            # The document was deleted while the question ran, after the delete's cleanup of
+            # this chat: storing the answer would keep text from a deleted file (D-076).
+            self.store.note_removed(owner_id, conversation_id)
+            yield (
+                "reply",
+                ChatReply(conversation_id, answer, out.get("answer_kind"), out.get("confidence"),
+                          citations, standalone, trace, out.get("llm_calls", 0), None),
+            )  # fmt: skip
+            return
         _, answer_seq = self.store.add_exchange(
             owner_id,
             conversation_id,

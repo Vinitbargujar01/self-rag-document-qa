@@ -426,3 +426,36 @@ def test_the_policy_does_not_leak_out_of_a_question(make) -> None:
     conv = service.start("u1", "c1", "q")
     service.ask("u1", conv, "What does warning W-12 mean?")
     assert current_call_policy() is None
+
+
+# ------------------------------------------- Phase 8 follow-up Task 5 (D-076): a deleted source
+
+
+def test_an_answer_citing_a_document_deleted_during_the_question_is_not_stored(make) -> None:
+    """The document is deleted after the answer was written and before it is stored: the reply
+    is still returned, but nothing is stored (the delete's cleanup already ran) and the
+    conversation counts one removed answer."""
+    exists = [True]
+
+    class Deleting(Script):
+        def __call__(self, schema, messages):
+            if schema is GeneratedAnswer:
+                exists[0] = False  # the owner deletes the document mid-question
+            return super().__call__(schema, messages)
+
+    service, store, _, _ = make(Deleting([GOOD]))
+    store._document_exists = lambda owner, doc: exists[0]
+    conv = service.start("u1", "c1", "q")
+    reply = service.ask("u1", conv, "What does warning W-12 mean?")
+    assert reply.answer.startswith("Warning W-12 means the seal is worn.")
+    assert reply.message_id is None
+    assert store.turns("u1", conv) == []
+    assert store.conversation("u1", conv)["removed_answers"] == 1
+
+
+def test_an_answer_citing_existing_documents_is_stored_as_before(make) -> None:
+    service, store, _, _ = make(Script([GOOD]))
+    conv = service.start("u1", "c1", "q")
+    reply = service.ask("u1", conv, "What does warning W-12 mean?")
+    assert reply.message_id is not None and len(store.turns("u1", conv)) == 2
+    assert store.conversation("u1", conv)["removed_answers"] == 0

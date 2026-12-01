@@ -189,3 +189,43 @@ def test_delete_with_a_shared_cache_still_deletes_and_warns(settings, tokenizer,
     assert res.status_code == 200 and res.json()["cache_rows_cleared"] == 0
     assert client.get(f"/collections/{cid}/documents").json() == []
     assert "cache" in caplog.text.lower()
+
+
+def test_a_failure_in_the_chat_cleanup_leaves_the_document_and_a_retry_succeeds(
+    settings, tokenizer, monkeypatch
+):
+    """D-076: the chat cleanup runs first, so when it fails the document is still there and
+    the same delete can simply be run again."""
+    client, services, _ = build_client(settings, tokenizer)
+    cid, doc_id = ready_document(client)
+    store = services.chats.store
+    conv = store.create_conversation("local", cid, "chat")
+    store.add_exchange("local", conv, Turn("user", "what happened?"),
+                       Turn("assistant", "an outage", answer_kind="verified",
+                            citations=cited(doc_id)))  # fmt: skip
+    real = store.remove_answers_citing
+
+    def broken(owner_id, document_id):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(store, "remove_answers_citing", broken)
+    with pytest.raises(RuntimeError, match="disk full"):
+        services.delete_document("local", doc_id)
+    assert [d["id"] for d in client.get(f"/collections/{cid}/documents").json()] == [doc_id]
+    monkeypatch.setattr(store, "remove_answers_citing", real)
+    result = services.delete_document("local", doc_id)
+    assert result["answers_removed"] == 1
+    assert client.get(f"/collections/{cid}/documents").json() == []
+
+
+def test_a_delete_of_an_unknown_document_removes_no_answers(settings, tokenizer):
+    """The ownership check comes first: a wrong id must not remove anyone's answers."""
+    client, services, _ = build_client(settings, tokenizer)
+    cid, _doc = ready_document(client)
+    store = services.chats.store
+    conv = store.create_conversation("local", cid, "chat")
+    store.add_exchange("local", conv, Turn("user", "q"),
+                       Turn("assistant", "a", answer_kind="verified",
+                            citations=cited("no-such-doc")))  # fmt: skip
+    assert client.delete("/documents/no-such-doc").status_code == 404
+    assert len(client.get(f"/conversations/{conv}/messages").json()) == 2
