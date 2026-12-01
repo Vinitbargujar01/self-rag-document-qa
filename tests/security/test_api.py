@@ -151,3 +151,15 @@ def test_feedback_on_another_owners_answer_is_not_found(api) -> None:
     theirs = store.turns("someone-else", conv)[1].id
     assert client.put(f"/messages/{theirs}/feedback", json={"value": "up"}).status_code == 404
     assert store.turns("someone-else", conv)[1].feedback is None
+
+
+def test_quick_check_on_another_owners_document_is_not_found(api) -> None:
+    """Rule 20 (Phase 8 Task 11): another owner's document looks like one that does not exist,
+    and nothing is sent to the model."""
+    client, services, backend = api
+    client.put("/settings/api-key", json={"key": KEY_A})
+    cid, ids = build_index(services.ingestion, "someone-else", ["px114_maintenance_log.txt"])
+    doc = ids["px114_maintenance_log.txt"]
+    assert client.get(f"/documents/{doc}/quick-check-estimate").status_code == 404
+    assert client.post(f"/documents/{doc}/quick-check").status_code == 404
+    assert backend.keys_used == []

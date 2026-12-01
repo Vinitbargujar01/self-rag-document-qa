@@ -37,6 +37,7 @@ from app.ingestion.service import CollectionNeedsReindexError, NotFoundError
 from app.ingestion.validate import UploadRejectedError
 from app.keys import KeyBusyError, KeyCheck, RedactingFilter, check_key, redact, remember
 from app.llm import BudgetExceededError, NoApiKeyError, ProviderRequestError, RateLimitedError
+from app.quickcheck import quick_check_estimate, run_quick_check
 from app.storage.chats import ConversationNotFoundError
 from app.wiring import AppServices, build_app_services
 
@@ -263,6 +264,31 @@ def create_app(
     def set_feedback(message_id: str, body: FeedbackIn) -> dict:
         chats.store.set_feedback(owner, message_id, body.value)
         return {"id": message_id, "feedback": body.value}
+
+    @app.get("/documents/{doc_id}/quick-check-estimate")
+    def quick_check_estimate_for(doc_id: str) -> dict:
+        ready = bool(ingestion.summary(owner, doc_id))  # 404 for a document that is not ours
+        return {**quick_check_estimate(settings), "summary_ready": ready}
+
+    @app.post("/documents/{doc_id}/quick-check")
+    def quick_check(doc_id: str) -> dict:
+        sentences = ingestion.summary(owner, doc_id)  # 404 before anything else (rule 20)
+        need_key()  # 428: nothing is sent
+        if not sentences:
+            raise HTTPException(status_code=409, detail="Make the summary first")
+        with keys.hold():  # one key for the whole check
+            rows = run_quick_check(
+                llm=services.llm,
+                graph=services.graph,
+                lookup=chats.lookup,
+                summary=" ".join(text for text, _ in sentences),
+                owner_id=owner,
+                collection_id=ingestion.collection_of(owner, doc_id),
+                document_id=doc_id,
+                n=settings.quick_check_questions,
+                deadline_s=settings.question_time_limit_seconds,
+            )
+        return {"rows": rows}
 
     @app.post("/conversations/{conv_id}/ask")
     def ask(conv_id: str, body: Question):

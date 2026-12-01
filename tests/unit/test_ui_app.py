@@ -662,3 +662,78 @@ def test_clicking_thumbs_saves_the_feedback_for_that_answer() -> None:
     assert ("set_feedback", "m2", "up") in client.calls
     at.feedback[0].set_value(0).run()  # changed to thumbs down
     assert ("set_feedback", "m2", "down") in client.calls
+
+
+# ------------------------------------------- Phase 8 Task 11 (D-075): the quick check button
+
+ROWS = [
+    {"question": "How often is the seal replaced?", "outcome": "answered",
+     "answer": "Every year.", "citations": []},
+    {"question": "Who wrote it?", "outcome": "not found", "answer": "Not found.", "citations": []},
+]  # fmt: skip
+
+
+class QuickCheckClient(FakeClient):
+    def __init__(self, summary_status="done", key_source="env"):
+        super().__init__(key_source=key_source)
+        self.summary_status = summary_status
+
+    def documents(self, cid):
+        return [{"id": "d1", "file_name": "manual.docx", "status": "ready", "chunks": 5,
+                 "summary_status": self.summary_status, "error": None, "kind": "docx",
+                 "created_at": 1.0}]  # fmt: skip
+
+    def report(self, doc_id):
+        return {"file_name": "manual.docx", "pages": 3}
+
+    def summary_estimate(self, doc_id):
+        return {"estimate": 1, "max_requests": 1}
+
+    def quick_check_estimate(self, doc_id):
+        self.calls.append(("quick_check_estimate", doc_id))
+        return {"questions": 3, "max_requests": 61, "typical_requests": 16, "summary_ready": True}
+
+    def quick_check(self, doc_id):
+        self.calls.append(("quick_check", doc_id))
+        return {"rows": ROWS}
+
+
+def quick_button(at):
+    return [b for b in at.button if b.key == "quickcheck_d1"]
+
+
+def test_quick_check_button_shows_estimate_before_running() -> None:
+    client = QuickCheckClient()
+    at = run(client)
+    [button] = quick_button(at)
+    assert "at most 61 requests" in button.label and "about 16" in button.label
+    assert not [c for c in client.calls if c[0] == "quick_check"]  # nothing ran yet
+    button.click().run()
+    assert ("quick_check", "d1") in client.calls
+    body = texts(at)
+    assert "How often is the seal replaced?" in body and "Every year." in body
+    assert "answered" in body and "not found" in body
+
+
+def test_quick_check_is_disabled_without_a_key() -> None:
+    at = run(QuickCheckClient(key_source="none"))
+    [button] = quick_button(at)
+    assert button.disabled
+
+
+def test_quick_check_asks_for_the_summary_first() -> None:
+    client = QuickCheckClient(summary_status="skipped")
+    at = run(client)
+    assert not quick_button(at)
+    assert "Make the summary first" in texts(at)
+    assert not [c for c in client.calls if c[0].startswith("quick_check")]  # not even the estimate
+
+
+def test_a_failed_quick_check_shows_the_plain_message() -> None:
+    class Failing(QuickCheckClient):
+        def quick_check(self, doc_id):
+            raise ApiError(503, "ProviderUnavailableError", "high demand", None)
+
+    at = run(Failing())
+    quick_button(at)[0].click().run()
+    assert "Google is busy right now" in texts(at)

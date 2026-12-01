@@ -604,6 +604,10 @@ class IngestionService:
         )
         return report
 
+    def collection_of(self, owner_id: str, document_id: str) -> str:
+        """The id of the collection a document of this owner is in (NotFoundError otherwise)."""
+        return self._document(owner_id, document_id)["collection_id"]
+
     def summary(self, owner_id: str, document_id: str) -> list[tuple[str, list[dict]]]:
         self._document(owner_id, document_id)
         rows = self.db.query(

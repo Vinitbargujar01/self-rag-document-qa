@@ -103,6 +103,8 @@ def hint(err: ApiError) -> str:
         return "The app server is not running. Start the app with scripts/run_app.sh."
     if err.status == 428:
         return "Add an API key in the sidebar to ask questions or make summaries."
+    if err.status == 409 and "summary" in err.message.lower():
+        return err.message
     if err.status == 409:
         return f"{err.message}. Wait for the running question to finish, then try again."
     if err.status == 429:
@@ -339,6 +341,7 @@ def documents_tab(client, collection: dict, has_key: bool) -> None:
                         st.rerun()
                     except ApiError as err:
                         st.error(hint(err))
+            quick_check_panel(client, doc, has_key)
             confirm = st.checkbox("Yes, delete this document", key=f"confirm_{doc['id']}")
             if st.button("Delete", key=f"delete_{doc['id']}"):
                 if not confirm:
@@ -350,6 +353,41 @@ def documents_tab(client, collection: dict, has_key: bool) -> None:
                         st.rerun()
                     except ApiError as err:
                         st.error(hint(err))
+
+
+OUTCOME_ICONS = {
+    "answered": ":material/check_circle:",
+    "partly answered": ":material/rule:",
+    "not found": ":material/search_off:",
+    "error": ":material/error:",
+}
+
+
+def quick_check_panel(client, doc: dict, has_key: bool) -> None:
+    """Phase 8 (D-073): write a few test questions from the document's summary, answer them
+    through the normal pipeline and show how each went. The button states the most it can
+    cost, like Summarize; pressing it is the confirmation."""
+    if doc["status"] != "ready":
+        return
+    if doc.get("summary_status") != "done":
+        st.caption("Quick check needs a summary. Make the summary first.")
+        return
+    est = client.quick_check_estimate(doc["id"])
+    rows_key = f"qc_rows_{doc['id']}"
+    if st.button(
+        f"Quick check (at most {est['max_requests']} requests, about {est['typical_requests']})",
+        key=f"quickcheck_{doc['id']}", disabled=not has_key,
+        help=None if has_key else "Add an API key first.",
+    ):  # fmt: skip
+        try:
+            with st.spinner("Writing test questions and answering them..."):
+                st.session_state[rows_key] = client.quick_check(doc["id"])["rows"]
+        except ApiError as err:
+            st.error(hint(err))
+    for row in st.session_state.get(rows_key) or []:
+        st.markdown(f"{OUTCOME_ICONS.get(row['outcome'], ':material/help:')} "
+                    f"**{row['outcome']}** — {plain(row['question'])}")  # fmt: skip
+        st.caption(plain(row["answer"]))
 
 
 # ---------------------------------------------------------------------- chat

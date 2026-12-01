@@ -17,6 +17,9 @@ TOKEN_HEADER = "X-SelfRAG-Token"
 # The slowest step is one model call that is retried (4 attempts x 60 s, backoff, a rate-limit
 # wait): about 335 s; a test computes it from the settings (D-075).
 QUESTION_TIMEOUT = 360.0
+# A quick check writes questions and answers each one (typically 1 to 2 minutes; every question
+# has its own 3-minute limit): one request, so this is a total, not a gap between events.
+QUICK_CHECK_TIMEOUT = 1500.0
 
 
 class ApiError(RuntimeError):
@@ -129,6 +132,12 @@ class ApiClient:
 
     def summary_estimate(self, doc_id: str) -> dict:
         return self._call("GET", f"/documents/{doc_id}/summary-estimate")
+
+    def quick_check_estimate(self, doc_id: str) -> dict:
+        return self._call("GET", f"/documents/{doc_id}/quick-check-estimate")
+
+    def quick_check(self, doc_id: str) -> dict:
+        return self._call("POST", f"/documents/{doc_id}/quick-check", timeout=QUICK_CHECK_TIMEOUT)
 
     def summarize(self, doc_id: str) -> dict:
         return self._call("POST", f"/documents/{doc_id}/summarize", timeout=QUESTION_TIMEOUT)

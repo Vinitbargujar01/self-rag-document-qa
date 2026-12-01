@@ -91,6 +91,13 @@ Start the app (`scripts/run_app.sh`), open a conversation that has answers (a ke
 - `app/prompts.py`: `quickcheck-1`. The summary is model-written text taken from the user's file, so it goes into the prompt as data (rule 19): inside a `<document>` wrapper, with tag-like text in it defused so it cannot close the wrapper. No words from any particular document (rules 6 and 14); the schema field is named and described in the prompt (rule 7).
 - Tests: `tests/unit/test_quickcheck.py` (8; fake model, mutation-checked for the escaping, the de-duplication, the cut and both no-request guards).
 
+### Task 11 (offline, 0 requests): running the check
+- `run_quick_check` (`app/quickcheck.py`): one request writes the questions, then each question runs through the normal pipeline on **this document alone** with its own time limit (180 s). Each row says whether it was **answered**, **partly answered**, **not found** or an **error**, with the answer and its sources. **Nothing is stored as a conversation.** The run stops at the first question that errors (the row shows a plain message with any key removed), so an outage is not asked about again.
+- `GET /documents/{id}/quick-check-estimate` and `POST /documents/{id}/quick-check`. The estimate is at most **61 requests** (1 + 3 x the 20-call limit) and typically about **16**. The check order is: not your document (404), then no key (428), then no summary (409 "Make the summary first"); all three send nothing.
+- UI: under each ready document, a **"Quick check (at most 61 requests, about 16)"** button, disabled without a key; without a summary it says to make the summary first. Pressing the button is the confirmation, as with Summarize.
+- Tests: `tests/unit/test_quickcheck.py`, `tests/integration/test_api.py`, `tests/security/test_api.py` (another owner's document), `tests/unit/test_ui_app.py`; eight safeguards mutation-checked (key, summary, stop-at-error, one document, deadline, redaction, disabled button, summary hint).
+- **Known limit:** the check is one request that returns when every question is done (typically 1 to 2 minutes), so the UI shows a spinner with no per-question progress.
+
 ## Checkpoint questions
 (three questions, answers withheld, at the end of the phase)
 

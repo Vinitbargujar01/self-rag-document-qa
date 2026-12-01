@@ -1,14 +1,22 @@
 """The quick check (Phase 8, D-073, D-075): test questions for one uploaded document, written
-from its stored summary, so a user can see how the app handles that document. This module only
-writes the questions (one model request); running them is the next step.
+from its stored summary and run through the normal question pipeline, so a user can see how the
+app handles that document. One request writes the questions; each question then costs what a
+question costs (at most the per-question call limit). Nothing is stored as a conversation.
 """
 
 from __future__ import annotations
 
 import re
+import time
+from collections.abc import Callable
+from typing import Any, Literal, TypedDict
 
 from pydantic import BaseModel, Field
 
+from app.chat import ChunkLookup, citations_from
+from app.config import Settings
+from app.graph.state import initial_state
+from app.keys import redact
 from app.llm import LLMClient, Messages
 from app.prompts import (
     QUICKCHECK_SYSTEM,
@@ -61,3 +69,80 @@ def generate_test_questions(llm: LLMClient, summary: str, n: int) -> list[str]:
         label="quick check",
     )  # fmt: skip
     return clean_questions(result.questions, n)
+
+
+Outcome = Literal["answered", "partly answered", "not found", "error"]
+
+
+class QuickCheckRow(TypedDict):
+    question: str
+    outcome: Outcome
+    answer: str
+    citations: list[dict]
+
+
+# answer_kind of the pipeline -> what the user sees. A timeout is shown as an error (its answer
+# text says it took too long); anything else, such as a chat-intent answer, is not a verified
+# answer from the document and reads as "not found".
+OUTCOMES: dict[str | None, Outcome] = {
+    "verified": "answered",
+    "partial": "partly answered",
+    "not_found": "not found",
+    "timeout": "error",
+}
+
+
+def quick_check_estimate(settings: Settings) -> dict:
+    """What a quick check can cost: one request to write the questions, then each question at
+    most the per-question call limit (typically about 5)."""
+    n = settings.quick_check_questions
+    return {
+        "questions": n,
+        "max_requests": 1 + n * settings.max_llm_calls_per_question,
+        "typical_requests": 1 + n * 5,
+    }
+
+
+def run_quick_check(
+    *,
+    llm: LLMClient,
+    graph: Any,
+    lookup: ChunkLookup,
+    summary: str,
+    owner_id: str,
+    collection_id: str,
+    document_id: str,
+    n: int,
+    deadline_s: float,
+    clock: Callable[[], float] = time.monotonic,
+) -> list[QuickCheckRow]:
+    """Write up to `n` questions from the summary, then run each through `graph` on this
+    document alone, with its own time limit. Nothing is written to the chat tables. The run
+    stops at the first question that errors (D-043): that row shows a plain message and the
+    remaining questions are not run, so a provider outage is not asked about again."""
+    rows: list[QuickCheckRow] = []
+    for question in generate_test_questions(llm, summary, n):
+        state = initial_state(
+            question,
+            owner_id=owner_id,
+            collection_id=collection_id,
+            doc_ids=[document_id],
+            deadline_at=clock() + deadline_s,
+            time_limit_s=deadline_s,
+        )
+        try:
+            out = graph.invoke(state)
+        except Exception as exc:  # noqa: BLE001 - shown as a row, never as a stack trace
+            message = f"{type(exc).__name__}: {redact(str(exc))}"[:300]
+            rows.append({"question": question, "outcome": "error", "answer": message,
+                         "citations": []})  # fmt: skip
+            break
+        rows.append(
+            {
+                "question": question,
+                "outcome": OUTCOMES.get(out.get("answer_kind"), "not found"),
+                "answer": out.get("answer") or "",
+                "citations": citations_from(out, owner_id, lookup),
+            }
+        )
+    return rows
