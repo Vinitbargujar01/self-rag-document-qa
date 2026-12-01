@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePath
 
 from app.config import Settings
+from app.ingestion.child import run_in_child
 from app.ingestion.parse import DocKind
 
 MAX_ZIP_MEMBERS = 5000
@@ -23,6 +24,9 @@ class UploadRejectedError(Exception):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+    def __reduce__(self):  # survives the pipe from a child process with its code and message
+        return (UploadRejectedError, (self.code, str(self)))
 
 
 @dataclass
@@ -97,9 +101,8 @@ def validate_upload(filename: str, data: bytes, settings: Settings) -> Validated
             "too_large", f"{size} bytes exceeds the limit of {settings.max_file_bytes} bytes"
         )
     ext = _extension(filename)
-    head = data[:1024]
     notes: list[str] = []
-    if head.startswith(b"%PDF-") or b"%PDF-" in head:
+    if looks_like_pdf(data):
         kind: DocKind = "pdf"
         pages = _check_pdf(data, settings)
     elif data.startswith(b"PK\x03\x04"):
@@ -116,3 +119,38 @@ def validate_upload(filename: str, data: bytes, settings: Settings) -> Validated
     if expected != kind:
         notes.append(f"extension '.{ext}' does not match content ({kind}); content wins")
     return Validated(kind, size, pages, notes)
+
+
+def looks_like_pdf(data: bytes) -> bool:
+    head = data[:1024]
+    return head.startswith(b"%PDF-") or b"%PDF-" in head
+
+
+def _validate_in_child(target, filename: str, data: bytes, settings: Settings) -> Validated:
+    return target(filename, data, settings)  # runs in the subprocess
+
+
+def validate_with_timeout(
+    filename: str, data: bytes, settings: Settings, target=validate_upload
+) -> Validated:
+    """`validate_upload` with a time limit (Phase 8, D-075). A PDF is checked in a child process,
+    because that check calls a native library that can hang or crash on a hostile file; a child
+    that runs past `validate_timeout_seconds` is killed and the file is rejected, and one that
+    dies is rejected as malformed. Text and DOCX checks only scan bytes and zip headers, so they
+    run in-process."""
+    if not looks_like_pdf(data):
+        return target(filename, data, settings)
+    limit = settings.validate_timeout_seconds
+    try:
+        return run_in_child(
+            _validate_in_child,
+            (target, filename, data, settings),
+            limit,
+            on_timeout=lambda: UploadRejectedError(
+                "timeout", f"checking the file took longer than {limit:.0f} s"
+            ),
+        )
+    except ChildProcessError as exc:
+        raise UploadRejectedError(
+            "malformed", "PDF could not be checked: the checker stopped unexpectedly"
+        ) from exc

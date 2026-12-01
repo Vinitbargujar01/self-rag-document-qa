@@ -26,7 +26,7 @@ from app.ingestion.chunk import Chunk, Chunker, Tokenizer
 from app.ingestion.embed import Embedder
 from app.ingestion.parse import parse_with_timeout
 from app.ingestion.summarize import DEFAULT_BATCH_TOKENS, plan_batches, summarize_document
-from app.ingestion.validate import UploadRejectedError, validate_upload
+from app.ingestion.validate import UploadRejectedError, validate_with_timeout
 from app.keys import redact
 from app.llm import PACIFIC, BudgetExceededError, LLMClient, ProviderUnavailableError
 from app.storage.db import Database, dumps, now
@@ -158,7 +158,7 @@ class IngestionService:
         diffs = self.check_collection(owner_id, collection_id)
         if diffs:
             raise CollectionNeedsReindexError(f"collection settings changed ({', '.join(diffs)})")
-        checked = validate_upload(filename, data, self.s)
+        checked = validate_with_timeout(filename, data, self.s)
         digest = hashlib.sha256(data).hexdigest()
         existing = self.db.one(
             "SELECT id FROM documents WHERE collection_id = ? AND owner_id = ? AND sha256 = ?",
