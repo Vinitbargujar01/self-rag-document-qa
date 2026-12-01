@@ -79,6 +79,11 @@ class ProviderRequestError(RuntimeError):
         self.provider_status = provider_status
 
 
+class CacheScopeError(RuntimeError):
+    """The cache to clear is the shared usage file (the benchmark's saved answers and the
+    request counter live there), so clearing it is refused (D-075)."""
+
+
 class StructuredOutputError(ValueError):
     """The provider answered, but its structured output did not parse (a request was spent).
     Never retried and never opens the breaker; 4.2 runners record it as a result (D-052)."""
@@ -184,6 +189,7 @@ class UsageStore:
 
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
+        self.path = Path(path)
         self._con = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._con.execute("PRAGMA journal_mode=WAL")
         self._lock = threading.Lock()
@@ -333,6 +339,11 @@ class UsageStore:
                 "INSERT OR REPLACE INTO llm_cache VALUES (?, ?, ?, ?, ?, ?)",
                 (key, model, response, inp, out, time.time()),
             )
+
+    def clear_cache(self) -> int:
+        """Delete every cached response (not the counters). Returns how many rows went."""
+        with self._lock:
+            return self._con.execute("DELETE FROM llm_cache").rowcount
 
 
 def cache_key(
@@ -488,6 +499,14 @@ class LLMClient:
         self._open_until: dict[tuple[str | None, str], float] = {}  # breaker per (key, model)
         self.requests_sent = 0  # this process, all models
         self.cache_hits = 0
+
+    def clear_cache(self) -> int:
+        """Empty this client's cache (the app's own file, D-075). Refused when the cache is the
+        shared usage file, which also holds the benchmark's saved answers."""
+        same_file = self.cache_store.path.resolve() == self.usage.path.resolve()
+        if self.cache_store is self.usage or same_file:
+            raise CacheScopeError("the cache is the shared usage file; refusing to clear it")
+        return self.cache_store.clear_cache()
 
     def cache_get(self, key: str) -> tuple[str, int, int] | None:
         """The cached response for a key, from the cache this client uses (dry runs too)."""

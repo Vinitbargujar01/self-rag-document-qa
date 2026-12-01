@@ -88,6 +88,15 @@ class AppServices:
     context: ContextBuilder
 
 
+def app_settings(settings: Settings) -> Settings:
+    """The app keeps its model answers in its own file next to its data (D-075), so clearing
+    them never touches the benchmark's saved answers in storage/llm.sqlite. The daily request
+    counter stays shared (D-066). An explicit `llm_cache_path` is kept."""
+    if settings.llm_cache_path is not None:
+        return settings
+    return settings.model_copy(update={"llm_cache_path": settings.storage_dir / "llm_cache.sqlite"})
+
+
 def build_app_services(
     settings: Settings,
     *,
@@ -95,6 +104,7 @@ def build_app_services(
     llm: LLMClient | None = None,
     keys: ApiKeys | None = None,
 ) -> AppServices:
+    settings = app_settings(settings)
     keys = keys or ApiKeys()
     if llm is None:
         llm = LLMClient(
