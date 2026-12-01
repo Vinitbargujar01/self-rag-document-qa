@@ -84,8 +84,12 @@ Start the app (`scripts/run_app.sh`), open a conversation that has answers (a ke
 3. Set thumbs up, reload the page (or stop and restart the app): the same thumb is still selected.
 4. Under your own question there is no thumbs control.
 
-## Group 8.3: quick check
-(filled in as the tasks are done)
+## Group 8.3: quick check (in progress)
+
+### Task 10 (offline, 0 requests): test questions from a summary
+- `app/quickcheck.py`: `generate_test_questions(llm, summary, n)` makes **one** model request that returns up to `n` plain test questions about a document, written from its stored summary. The answer is trimmed, blanks and repeats are dropped (ignoring case and spacing), and it is cut to `n`. A blank summary is an error and `n` below 1 gives nothing; neither sends a request.
+- `app/prompts.py`: `quickcheck-1`. The summary is model-written text taken from the user's file, so it goes into the prompt as data (rule 19): inside a `<document>` wrapper, with tag-like text in it defused so it cannot close the wrapper. No words from any particular document (rules 6 and 14); the schema field is named and described in the prompt (rule 7).
+- Tests: `tests/unit/test_quickcheck.py` (8; fake model, mutation-checked for the escaping, the de-duplication, the cut and both no-request guards).
 
 ## Checkpoint questions
 (three questions, answers withheld, at the end of the phase)
