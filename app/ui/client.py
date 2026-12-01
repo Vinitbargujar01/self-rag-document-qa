@@ -14,11 +14,13 @@ import httpx
 
 TOKEN_HEADER = "X-SelfRAG-Token"
 # The question streams one event per step, so this is how long the UI waits for the NEXT event.
-# The slowest step is one model call that is retried (4 attempts x 60 s, backoff, a rate-limit
-# wait): about 335 s; a test computes it from the settings (D-075).
+# A step stops starting retries once the question's time is up (D-076), so the slowest step runs
+# at most to the limit (180 s) plus one attempt already in flight (60 s) plus a rate-limit wait
+# already under way (60 s): 300 s; a test computes it from the settings.
 QUESTION_TIMEOUT = 360.0
-# A quick check writes questions and answers each one (typically 1 to 2 minutes; every question
-# has its own 3-minute limit): one request, so this is a total, not a gap between events.
+# A quick check is one request that returns when everything is done: the writing call (no
+# retries: one attempt and a rate wait, 120 s) plus 3 questions, each bounded as above (300 s):
+# about 1,020 s; a test computes it from the settings.
 QUICK_CHECK_TIMEOUT = 1500.0
 
 

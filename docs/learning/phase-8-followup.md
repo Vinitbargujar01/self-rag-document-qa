@@ -24,6 +24,12 @@ A context variable set by the caller before `graph.stream` or `graph.invoke` rea
 - `app/graph/nodes.py`: per-chunk grading hands each worker thread its own copy of the context, so each chunk's call still runs under the question's policy.
 - One earlier test changed: the Task 6 "time up after verification keeps the verified answer" scenario now uses 50 s per call instead of 70 s. With 70 s the support check would start after the deadline, and it is now refused (the question ends in "took too long"); with 50 s the support check starts in time and finishes after it, so the verified statements are kept. New tests cover a deadline passing exactly during generate, no deadline meaning no change, retries 0 reaching all five calls, per-chunk threads, and no leak out of a question.
 
+### Task 3 (offline, 0 requests): the quick check without retries; honest waits
+- `app/quickcheck.py`: the question-writing call runs under `call_policy(CallPolicy(max_retries=0))` and each question's graph run starts from a state with `max_llm_retries=0`, so a failing call is sent **once** and the run stops at the first error (D-043: never retry into an outage). `quick_check_estimate` is therefore `1 + 3 x 20 = 61` requests (typically about 16) **in the app and in the live script, whatever the retry setting**; this supersedes the "244" of the groups 8.2 and 8.3 review fix (D-075), which counted the app's retries.
+- `scripts/demo_quickcheck.py`: the "in the app ... up to 244" line is gone; the dry run prices 61 and says nothing about retries.
+- `app/ui/client.py`: the two waits keep their values (360 s between two events, 1,500 s for a whole quick check) but are now justified by the new bounds, and two tests compute them from the settings: the slowest step is the limit (180 s) + one attempt already in flight (60 s) + a rate wait under way (60 s) = 300 s; a quick check is the writing call (120 s) + 3 x 300 s = 1,020 s.
+- Tests: the estimate, the writing call sent once with 3 retries set, zero retries in every graph run's state, the dry run, and the two wait tests; five parts mutation-checked.
+
 ## Group B: twelve of the nineteen Minor findings
 (filled in as the tasks are done)
 

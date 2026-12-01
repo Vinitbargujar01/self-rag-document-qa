@@ -122,23 +122,27 @@ def settings_with(**update):
     return get_settings().model_copy(update={**base, **update})  # explicit: env-proof
 
 
-def test_estimate_counts_every_retry_attempt_as_a_request() -> None:
-    """Review of groups 8.2 and 8.3, Important 1: with the app's 3 retries each of the 61 calls can
-    be sent 4 times (every attempt counts), as the Summarize estimate already assumes."""
-    assert quick_check_estimate(settings_with()) == {
-        "questions": 3, "max_requests": 244, "typical_requests": 16,
-    }  # fmt: skip
-
-
-def test_estimate_is_61_and_16_without_retries_as_in_the_live_script() -> None:
-    assert quick_check_estimate(settings_with(max_llm_retries=0)) == {
-        "questions": 3, "max_requests": 61, "typical_requests": 16,
-    }  # fmt: skip
+def test_estimate_is_61_and_16_whatever_the_retry_setting() -> None:
+    """The quick check never retries a failed call (D-043, D-076), so its maximum is the 61 calls
+    (1 + 3 x the 20-call limit) in the app and in the live script, with 0 or 3 retries set."""
+    for retries in (0, 3):
+        assert quick_check_estimate(settings_with(max_llm_retries=retries)) == {
+            "questions": 3, "max_requests": 61, "typical_requests": 16,
+        }  # fmt: skip
 
 
 def test_estimate_follows_the_settings() -> None:
     s = settings_with(quick_check_questions=2, max_llm_calls_per_question=10, max_llm_retries=1)
-    assert quick_check_estimate(s) == {"questions": 2, "max_requests": 42, "typical_requests": 11}
+    assert quick_check_estimate(s) == {"questions": 2, "max_requests": 21, "typical_requests": 11}
+
+
+def test_the_question_writing_call_is_not_retried(answer_llm) -> None:
+    """D-076: even with 3 retries set, a failing writing call is sent once."""
+    backend = FakeAnswerBackend(fail_calls=(1, 2, 3, 4))
+    llm, _ = answer_llm(backend, max_llm_retries=3)
+    with pytest.raises(Exception):  # noqa: B017 - a provider error, whatever its class
+        generate_test_questions(llm, SUMMARY, 3)
+    assert len(backend.calls) == 1
 
 
 @pytest.mark.parametrize(
@@ -192,6 +196,12 @@ def test_an_error_row_never_shows_a_key(answer_llm) -> None:
 
     rows, _ = run(answer_llm, Leaky())
     assert key not in rows[0]["answer"] and rows[0]["outcome"] == "error"
+
+
+def test_each_graph_run_carries_zero_retries(answer_llm) -> None:
+    graph = FakeGraph()
+    run(answer_llm, graph)
+    assert [s["max_llm_retries"] for s in graph.states] == [0, 0, 0]
 
 
 def test_the_questions_cost_one_request_before_the_graph_runs(answer_llm) -> None:
@@ -340,14 +350,11 @@ def test_the_benchmark_storage_folder_is_refused() -> None:
         demo.check_demo_storage(benchmark)
 
 
-def test_the_dry_run_prices_a_live_run_and_shows_the_apps_larger_maximum(
-    settings, tokenizer, capsys
-) -> None:
-    """The live script requires retries 0, so its numbers are 61 and 16; the app, with 3 retries,
-    can use up to 244, and the dry run says so instead of hiding it."""
+def test_the_dry_run_prices_61_and_does_not_mention_retries(settings, tokenizer, capsys) -> None:
+    """The quick check has the same maximum in the app and in the script (D-076)."""
     services, _ = ready_services(settings, tokenizer)
     services.settings = services.settings.model_copy(update={"max_llm_retries": 3})
     assert demo.main([*ARGS, "--dry-run"], services=services) == 0
     out = capsys.readouterr().out
     assert "at most 61 requests" in out and "typically about 16" in out
-    assert "up to 244" in out and "retries" in out
+    assert "retries" not in out and "244" not in out

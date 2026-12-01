@@ -17,7 +17,7 @@ from app.chat import ChunkLookup, citations_from
 from app.config import Settings
 from app.graph.state import initial_state
 from app.keys import redact
-from app.llm import LLMClient, Messages
+from app.llm import CallPolicy, LLMClient, Messages, call_policy
 from app.prompts import (
     QUICKCHECK_SYSTEM,
     QUICKCHECK_USER,
@@ -64,10 +64,11 @@ def generate_test_questions(llm: LLMClient, summary: str, n: int) -> list[str]:
         raise ValueError("a summary is needed to write test questions")
     if n < 1:
         return []
-    result, _ = llm.structured(
-        "generator", TestQuestions, quickcheck_messages(summary, n), QUICKCHECK_VERSION,
-        label="quick check",
-    )  # fmt: skip
+    with call_policy(CallPolicy(max_retries=0)):  # never retry into an outage (D-043, D-076)
+        result, _ = llm.structured(
+            "generator", TestQuestions, quickcheck_messages(summary, n), QUICKCHECK_VERSION,
+            label="quick check",
+        )  # fmt: skip
     return clean_questions(result.questions, n)
 
 
@@ -94,14 +95,13 @@ OUTCOMES: dict[str | None, Outcome] = {
 
 def quick_check_estimate(settings: Settings) -> dict:
     """What a quick check can cost: one call to write the questions, then each question at most
-    the per-question call limit (typically about 5 calls). Every retry attempt of a call is a
-    request too (D-026), so the maximum multiplies by 1 + the retries, as the Summarize estimate
-    does; the live script runs with 0 retries, where the maximum is 61."""
+    the per-question call limit (typically about 5 calls). The quick check never retries a failed
+    call (D-043, D-076), so every call is one request and the maximum is the same in the app and
+    in the live script, whatever the retry setting."""
     n = settings.quick_check_questions
-    calls = 1 + n * settings.max_llm_calls_per_question
     return {
         "questions": n,
-        "max_requests": calls * (1 + settings.max_llm_retries),
+        "max_requests": 1 + n * settings.max_llm_calls_per_question,
         "typical_requests": 1 + n * 5,
     }
 
@@ -132,6 +132,7 @@ def run_quick_check(
             doc_ids=[document_id],
             deadline_at=clock() + deadline_s,
             time_limit_s=deadline_s,
+            max_llm_retries=0,
         )
         try:
             out = graph.invoke(state)
