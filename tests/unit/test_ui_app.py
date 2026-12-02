@@ -791,3 +791,11 @@ def test_a_running_quick_check_conflict_is_shown_as_is() -> None:
 
     err = ApiError(409, "Conflict", "A quick check of this document is already running.", None)
     assert hint(err) == "A quick check of this document is already running. Wait for it to finish."
+
+
+def test_the_question_and_quick_check_conflicts_are_shown_once() -> None:
+    from app.ui.streamlit_app import hint
+
+    for text in ("A question is running. Wait for it to finish, then run the quick check.",
+                 "A quick check is running. Wait for it to finish, then ask again."):  # fmt: skip
+        assert hint(ApiError(409, "Conflict", text, None)) == text

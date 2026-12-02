@@ -103,6 +103,8 @@ class AppServices:
     # Documents whose quick check is running now, so a second one is refused (D-076).
     quick_check_running: set[str] = field(default_factory=set)
     quick_check_lock: threading.Lock = field(default_factory=threading.Lock)
+    # Questions streaming now. A question and a quick check never run together (D-076).
+    questions_running: int = 0
 
     def delete_document(self, owner_id: str, document_id: str) -> dict:
         """Delete a document and everything the app kept about it (rule 21, D-075): the file,
