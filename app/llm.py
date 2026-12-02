@@ -13,6 +13,7 @@ Every request sent, and every call the breaker or budget blocked, gets a row in 
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import logging
@@ -23,7 +24,8 @@ import threading
 import time
 import uuid
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -68,6 +70,75 @@ class ProviderUnavailableError(RateLimitedError):
 
 class NoApiKeyError(RuntimeError):
     """No API key is set (UI or environment): nothing was sent (D-066)."""
+
+
+class DeadlineReachedError(RuntimeError):
+    """The question's time limit was reached, so the call (or its next retry) was not started
+    (Phase 8 follow-up, D-076). It is not a provider failure: nothing is blamed on the provider
+    and the circuit breaker is not opened."""
+
+
+@dataclass(frozen=True)
+class CallPolicy:
+    """What applies to the model calls of one graph step (D-076): the seconds left before the
+    question's deadline (None = no deadline) and a retry count that replaces the setting."""
+
+    remaining_s: Callable[[], float | None] | None = None
+    max_retries: int | None = None
+
+
+_POLICY: contextvars.ContextVar[CallPolicy | None] = contextvars.ContextVar(
+    "call_policy", default=None
+)
+
+
+def current_call_policy() -> CallPolicy | None:
+    return _POLICY.get()
+
+
+class CallTally:
+    """How many model calls finished inside one `call_policy` block, on any thread of it. A node
+    that is refused part-way uses it to report the calls it did make (D-076)."""
+
+    def __init__(self) -> None:
+        self.count = 0
+        self._lock = threading.Lock()
+
+    def add(self) -> None:
+        with self._lock:
+            self.count += 1
+
+
+_TALLY: contextvars.ContextVar[CallTally | None] = contextvars.ContextVar(
+    "call_tally", default=None
+)
+
+
+@contextmanager
+def call_policy(policy: CallPolicy | None) -> Iterator[CallTally]:
+    """Apply `policy` to the model calls made inside the block, on this thread (and on copies of
+    its context). It is always reset on exit (set and reset in one call, so it cannot leak into
+    another question or step, and another thread, such as a background summary, never sees it).
+    Yields a tally of the calls that finished inside the block."""
+    tally = CallTally()
+    token, tally_token = _POLICY.set(policy), _TALLY.set(tally)
+    try:
+        yield tally
+    finally:
+        _POLICY.reset(token)
+        _TALLY.reset(tally_token)
+
+
+def _tally_call() -> None:
+    tally = _TALLY.get()
+    if tally is not None:
+        tally.add()
+
+
+def _seconds_left(policy: CallPolicy | None) -> float | None:
+    if policy is None or policy.remaining_s is None:
+        return None
+    return policy.remaining_s()
 
 
 class ProviderRequestError(RuntimeError):
@@ -499,13 +570,16 @@ class LLMClient:
         self._open_until: dict[tuple[str | None, str], float] = {}  # breaker per (key, model)
         self.requests_sent = 0  # this process, all models
         self.cache_hits = 0
+        self._cache_epoch = 0  # bumped by clear_cache; a call started earlier skips its cache write
 
     def clear_cache(self) -> int:
-        """Empty this client's cache (the app's own file, D-075). Refused when the cache is the
+        """Empty this client's cache (the app's own file, D-075). A call that was running while
+        this happened does not write its answer afterwards (D-076). Refused when the cache is the
         shared usage file, which also holds the benchmark's saved answers."""
         same_file = self.cache_store.path.resolve() == self.usage.path.resolve()
         if self.cache_store is self.usage or same_file:
             raise CacheScopeError("the cache is the shared usage file; refusing to clear it")
+        self._cache_epoch += 1
         return self.cache_store.clear_cache()
 
     def cache_get(self, key: str) -> tuple[str, int, int] | None:
@@ -584,8 +658,16 @@ class LLMClient:
                 self.usage.record_cache_hit(model)
                 self.cache_hits += 1
                 info.cached, info.input_tokens, info.output_tokens = True, inp, out
+                _tally_call()
                 return schema.model_validate_json(response), info
 
+        epoch = self._cache_epoch
+        policy = _POLICY.get()  # after the cache lookup: a cached answer costs nothing (D-076)
+        retries = (
+            policy.max_retries
+            if policy is not None and policy.max_retries is not None
+            else self.settings.max_llm_retries
+        )
         active = self.keys.current() if self.keys is not None else None
         if active is not None and active.secret is None:
             raise NoApiKeyError("no API key: add one in the app's key panel (nothing was sent)")
@@ -605,6 +687,11 @@ class LLMClient:
         estimate = estimate_tokens(messages)
         delay = self.settings.backoff_base_seconds
         while True:
+            left = _seconds_left(policy)
+            if left is not None and left <= 0:  # no new attempt, rate wait or budget check
+                raise DeadlineReachedError(
+                    "the question's time limit was reached before the call; nothing was sent"
+                )
             if self.usage.requests_today(model, counter) >= budget:
                 log_attempt(attempt=0, outcome="blocked", blocked="budget", sent=0)
                 raise BudgetExceededError(
@@ -612,6 +699,12 @@ class LLMClient:
                     "(resets at midnight Pacific time)"
                 )
             self._wait(info, self._limiter(model, counter).acquire(estimate))
+            left = _seconds_left(policy)
+            if left is not None and left <= 0:  # the rate-limit wait used up the time
+                raise DeadlineReachedError(
+                    "the question's time limit was reached while waiting for the rate limit; "
+                    "nothing was sent"
+                )
             info.attempts += 1
             self.usage.record_request(model, counter)  # counted when sent, even if it fails
             self.requests_sent += 1
@@ -639,15 +732,30 @@ class LLMClient:
                     error=provider_error(exc),
                     duration_ms=round((self.clock.time() - sent_at) * 1000),
                 )
-                if not is_retryable(exc) or info.attempts > self.settings.max_llm_retries:
-                    if is_retryable(exc):
-                        self._open_until[(counter, model)] = (
-                            self.clock.time() + self.settings.circuit_cooldown_seconds
+                retryable = is_retryable(exc)
+                give_up = not retryable or info.attempts > retries
+                if not give_up:
+                    wait = min(delay, self.settings.backoff_max_seconds)
+                    wait *= 1 + self._rng.random() * 0.25  # jitter
+                    left = _seconds_left(policy)
+                    give_up = left is not None and left <= wait  # the retry could not start in time
+                if give_up:
+                    if retryable:
+                        # Only the setting's whole retry budget opens the breaker; a retry cut
+                        # short by the deadline or a call that is never retried does not (D-076).
+                        opened = info.attempts > self.settings.max_llm_retries
+                        if opened:
+                            self._open_until[(counter, model)] = (
+                                self.clock.time() + self.settings.circuit_cooldown_seconds
+                            )
+                        pause = (
+                            f"; pausing calls for {self.settings.circuit_cooldown_seconds:.0f} s"
+                            if opened
+                            else ""
                         )
                         error = RateLimitedError(
                             f"{model}: {provider_error(exc)} (gave up after "
-                            f"{info.attempts} attempts; pausing calls for "
-                            f"{self.settings.circuit_cooldown_seconds:.0f} s)"
+                            f"{info.attempts} attempts{pause})"
                         )
                         error.provider_error = provider_error(exc)
                         raise error from exc
@@ -657,8 +765,6 @@ class LLMClient:
                             provider_error(exc), provider_status(exc)
                         ) from None
                     raise
-                wait = min(delay, self.settings.backoff_max_seconds)
-                wait *= 1 + self._rng.random() * 0.25  # jitter
                 self._wait(info, [WaitEvent(model, "backoff", wait)])
                 log.warning(
                     "%s: retryable error (%s); backing off %.1f s", model, provider_error(exc), wait
@@ -675,8 +781,9 @@ class LLMClient:
             inp * self.settings.shadow_price_input_per_m
             + out * self.settings.shadow_price_output_per_m
         ) / 1e6
-        if self.settings.llm_cache_enabled:
+        if self.settings.llm_cache_enabled and epoch == self._cache_epoch:
             self.cache_store.cache_put(key, model, parsed.model_dump_json(), inp, out)
+        _tally_call()
         return parsed, info
 
 

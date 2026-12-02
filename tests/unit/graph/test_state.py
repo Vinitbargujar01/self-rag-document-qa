@@ -31,7 +31,7 @@ D060_FIELDS = {
     "answer_kind",
 }  # fmt: skip  (4.7, 4.8: global)
 D064_FIELDS = {"standalone_question"}  # Phase 5: the condensed question (global)
-D075_FIELDS = {"deadline_at", "time_limit_s"}  # Phase 8: the question's time limit (global)
+D075_FIELDS = {"deadline_at", "time_limit_s", "max_llm_retries"}  # Phase 8: limits (global)
 
 
 def test_state_has_the_spec_fields_and_the_d009_extras() -> None:
@@ -109,3 +109,34 @@ def test_initial_state_has_no_deadline_unless_one_is_given() -> None:
     timed = initial_state("q", owner_id="u1", collection_id="c1", deadline_at=1180.0,
                           time_limit_s=180.0)  # fmt: skip
     assert (timed["deadline_at"], timed["time_limit_s"]) == (1180.0, 180.0)
+
+
+# ------------------------------------------- Phase 8 follow-up Task 2 (D-076): the call policy
+
+
+def test_initial_state_has_no_retry_override_unless_given() -> None:
+    assert "max_llm_retries" not in initial_state("q", owner_id="u1", collection_id="c1")
+    got = initial_state("q", owner_id="u1", collection_id="c1", max_llm_retries=0)
+    assert got["max_llm_retries"] == 0
+
+
+def test_policy_from_state_is_none_without_a_deadline_or_override() -> None:
+    from app.graph.state import policy_from_state
+
+    state = initial_state("q", owner_id="u1", collection_id="c1")
+    assert policy_from_state(state, lambda: 1000.0) is None  # evaluation runners
+
+
+def test_policy_from_state_follows_the_clock_and_carries_the_retries() -> None:
+    from app.graph.state import policy_from_state
+
+    now = [1000.0]
+    state = initial_state("q", owner_id="u1", collection_id="c1", deadline_at=1180.0,
+                          time_limit_s=180.0, max_llm_retries=0)  # fmt: skip
+    policy = policy_from_state(state, lambda: now[0])
+    assert policy.max_retries == 0 and policy.remaining_s() == 180.0
+    now[0] = 1170.0
+    assert policy.remaining_s() == 10.0
+    only_retries = initial_state("q", owner_id="u1", collection_id="c1", max_llm_retries=2)
+    p2 = policy_from_state(only_retries, lambda: 5.0)
+    assert p2.max_retries == 2 and p2.remaining_s is None

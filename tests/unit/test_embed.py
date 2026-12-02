@@ -27,3 +27,22 @@ def test_the_start_check_and_the_fetch_script_look_for_the_same_files() -> None:
     import scripts.fetch_models as fetch
 
     assert fetch.EMBEDDER_FILE_PATTERNS == EMBEDDER_FILE_PATTERNS
+
+
+def test_a_half_finished_model_download_is_reported_as_missing(tmp_path, monkeypatch) -> None:
+    """A snapshot with config.json but no weights (an interrupted download) is not usable."""
+    import huggingface_hub
+
+    snap = tmp_path / "snap"
+    snap.mkdir()
+    (snap / "config.json").write_text("{}")
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda *a, **k: str(snap))
+    with pytest.raises(ModelsMissingError) as info:
+        ensure_local_models("selfrag-test/half")
+    assert str(info.value) == ONE_LINE
+    (snap / "config.json").unlink()
+    (snap / "model.safetensors").write_bytes(b"x")
+    with pytest.raises(ModelsMissingError):  # weights without the settings are not usable either
+        ensure_local_models("selfrag-test/half")
+    (snap / "config.json").write_text("{}")
+    ensure_local_models("selfrag-test/half")  # complete now: no error

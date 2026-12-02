@@ -9,8 +9,11 @@ the chat service. Startup sends no request.
 from __future__ import annotations
 
 import logging
+import threading
+import time
+from collections.abc import Callable
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.chat import ChatService
@@ -35,7 +38,14 @@ log = logging.getLogger(__name__)
 
 
 def graph_deps_from_settings(
-    settings: Settings, *, llm, retriever, list_documents, overview, context=None
+    settings: Settings,
+    *,
+    llm,
+    retriever,
+    list_documents,
+    overview,
+    context=None,
+    clock=time.monotonic,
 ) -> GraphDeps:
     """Every value from settings, as the closed runners use them (`eval/group3_demo.py`
     group3_deps); condensing goes on with the user's question on an error (D-064)."""
@@ -43,6 +53,7 @@ def graph_deps_from_settings(
         llm=llm,
         retriever=retriever,
         list_documents=list_documents,
+        clock=clock,
         k=settings.rerank_keep,
         grading_mode=settings.grading_mode,
         grading_workers=settings.max_llm_concurrency,
@@ -89,14 +100,25 @@ class AppServices:
     graph: object
     chats: ChatService
     context: ContextBuilder
+    # Documents whose quick check is running now, so a second one is refused (D-076).
+    quick_check_running: set[str] = field(default_factory=set)
+    quick_check_lock: threading.Lock = field(default_factory=threading.Lock)
 
     def delete_document(self, owner_id: str, document_id: str) -> dict:
         """Delete a document and everything the app kept about it (rule 21, D-075): the file,
         chunks, vectors and summary (ingestion), the chat answers that cite it with their
         questions, and the app's model cache. A cache that is the shared usage file is not
         cleared: the delete still completes, with a warning (the document is already gone)."""
-        self.ingestion.delete_document(owner_id, document_id)
+        # The order lets a failed delete be run again (D-076): the ownership check first (an
+        # unknown id removes nothing), then the chat cleanup, which is safe to repeat, and only
+        # then the document itself. If the cleanup fails, the document is still there.
+        collection_id = self.ingestion.collection_of(owner_id, document_id)
+        file_name = self.ingestion.parse_report(owner_id, document_id)["file_name"]
         answers = self.chats.store.remove_answers_citing(owner_id, document_id)
+        self.ingestion.delete_document(owner_id, document_id)  # may wait for a running summary
+        # An answer that was stored during that wait still saw the document; remove it too.
+        answers += self.chats.store.remove_answers_citing(owner_id, document_id)
+        self.chats.store.scrub_file_name(owner_id, collection_id, file_name)
         try:
             cleared = self.llm.clear_cache()
         except CacheScopeError:
@@ -120,6 +142,7 @@ def build_app_services(
     ingestion: IngestionService | None = None,
     llm: LLMClient | None = None,
     keys: ApiKeys | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> AppServices:
     settings = app_settings(settings)
     keys = keys or ApiKeys()
@@ -153,6 +176,7 @@ def build_app_services(
             list_documents=ingestion.list_documents,
             overview=overview,
             context=context,
+            clock=clock,
         )
     )
     chats = ChatService(
@@ -161,5 +185,6 @@ def build_app_services(
         settings,
         chunk_lookup(db_path),
         list_documents=ingestion.list_documents,
+        clock=clock,  # the same clock as the graph's (D-076)
     )
     return AppServices(settings, keys, llm, ingestion, retriever, graph, chats, context)

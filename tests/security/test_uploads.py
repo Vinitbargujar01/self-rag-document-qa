@@ -99,7 +99,7 @@ import time  # noqa: E402
 
 from app.config import get_settings  # noqa: E402
 from app.ingestion.validate import Validated, validate_upload, validate_with_timeout  # noqa: E402
-from tests.helpers import crashing_validate, slow_validate  # noqa: E402
+from tests.helpers import crashing_validate, slow_validate, unpicklable_error_validate  # noqa: E402
 
 PDF_HEAD = b"%PDF-1.7\n" + b"\x00" * 64
 FAST = get_settings().model_copy(update={"validate_timeout_seconds": 1.0})
@@ -115,6 +115,13 @@ def test_a_pdf_that_hangs_validation_is_rejected() -> None:
 def test_a_pdf_that_crashes_the_checker_is_rejected_as_malformed() -> None:
     with pytest.raises(UploadRejectedError) as info:
         validate_with_timeout("a.pdf", PDF_HEAD, FAST, target=crashing_validate)
+    assert info.value.code == "malformed"
+
+
+def test_a_child_error_that_cannot_be_unpickled_rejects_the_upload() -> None:
+    """Any child failure other than a clean rejection is a rejected upload, not a 500."""
+    with pytest.raises(UploadRejectedError) as info:
+        validate_with_timeout("a.pdf", PDF_HEAD, FAST, target=unpicklable_error_validate)
     assert info.value.code == "malformed"
 
 

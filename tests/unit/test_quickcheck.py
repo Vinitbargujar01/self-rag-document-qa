@@ -115,30 +115,44 @@ def run(answer_llm, graph, questions=("Q1?", "Q2?", "Q3?"), **kw):
     return run_quick_check(**{**args, **kw}), backend
 
 
+PINNED = {"quick_check_questions": 3, "max_llm_calls_per_question": 20}  # what the tests assume
+
+
 def settings_with(**update):
     from app.config import get_settings
 
-    base = {"quick_check_questions": 3, "max_llm_calls_per_question": 20, "max_llm_retries": 3}
+    base = {**PINNED, "max_llm_retries": 3}
     return get_settings().model_copy(update={**base, **update})  # explicit: env-proof
 
 
-def test_estimate_counts_every_retry_attempt_as_a_request() -> None:
-    """Review of groups 8.2 and 8.3, Important 1: with the app's 3 retries each of the 61 calls can
-    be sent 4 times (every attempt counts), as the Summarize estimate already assumes."""
-    assert quick_check_estimate(settings_with()) == {
-        "questions": 3, "max_requests": 244, "typical_requests": 16,
-    }  # fmt: skip
+@pytest.fixture
+def settings(settings):
+    """The shared settings with the quick-check values pinned, so an exported SELFRAG_*
+    variable cannot change what these tests expect (D-076)."""
+    return settings.model_copy(update=PINNED)
 
 
-def test_estimate_is_61_and_16_without_retries_as_in_the_live_script() -> None:
-    assert quick_check_estimate(settings_with(max_llm_retries=0)) == {
-        "questions": 3, "max_requests": 61, "typical_requests": 16,
-    }  # fmt: skip
+def test_estimate_is_61_and_16_whatever_the_retry_setting() -> None:
+    """The quick check never retries a failed call (D-043, D-076), so its maximum is the 61 calls
+    (1 + 3 x the 20-call limit) in the app and in the live script, with 0 or 3 retries set."""
+    for retries in (0, 3):
+        assert quick_check_estimate(settings_with(max_llm_retries=retries)) == {
+            "questions": 3, "max_requests": 61, "typical_requests": 16,
+        }  # fmt: skip
 
 
 def test_estimate_follows_the_settings() -> None:
     s = settings_with(quick_check_questions=2, max_llm_calls_per_question=10, max_llm_retries=1)
-    assert quick_check_estimate(s) == {"questions": 2, "max_requests": 42, "typical_requests": 11}
+    assert quick_check_estimate(s) == {"questions": 2, "max_requests": 21, "typical_requests": 11}
+
+
+def test_the_question_writing_call_is_not_retried(answer_llm) -> None:
+    """D-076: even with 3 retries set, a failing writing call is sent once."""
+    backend = FakeAnswerBackend(fail_calls=(1, 2, 3, 4))
+    llm, _ = answer_llm(backend, max_llm_retries=3)
+    with pytest.raises(Exception):  # noqa: B017 - a provider error, whatever its class
+        generate_test_questions(llm, SUMMARY, 3)
+    assert len(backend.calls) == 1
 
 
 @pytest.mark.parametrize(
@@ -192,6 +206,12 @@ def test_an_error_row_never_shows_a_key(answer_llm) -> None:
 
     rows, _ = run(answer_llm, Leaky())
     assert key not in rows[0]["answer"] and rows[0]["outcome"] == "error"
+
+
+def test_each_graph_run_carries_zero_retries(answer_llm) -> None:
+    graph = FakeGraph()
+    run(answer_llm, graph)
+    assert [s["max_llm_retries"] for s in graph.states] == [0, 0, 0]
 
 
 def test_the_questions_cost_one_request_before_the_graph_runs(answer_llm) -> None:
@@ -271,20 +291,16 @@ def test_an_unknown_document_or_collection_is_reported_plainly(settings, tokeniz
      ({"has_key": False}, "no API key")],
 )  # fmt: skip
 def test_a_live_run_is_refused_unless_every_condition_holds(kw, fragment) -> None:
-    from app.config import get_settings
-
     base = {"retries": 0, "max_requests": 61, "used": 45, "has_key": True}
     args = {**base, **kw}
-    settings = get_settings().model_copy(update={"max_llm_retries": args["retries"]})
+    settings = settings_with(max_llm_retries=args["retries"])
     with pytest.raises(ValueError, match=fragment):
         demo.check_live_allowed(settings, args["max_requests"], requests_today=args["used"],
                                 budget=450, has_key=args["has_key"])  # fmt: skip
 
 
 def test_a_live_run_with_every_condition_met_is_allowed() -> None:
-    from app.config import get_settings
-
-    settings = get_settings().model_copy(update={"max_llm_retries": 0})
+    settings = settings_with(max_llm_retries=0)
     demo.check_live_allowed(settings, 61, requests_today=45, budget=450, has_key=True)
 
 
@@ -340,14 +356,47 @@ def test_the_benchmark_storage_folder_is_refused() -> None:
         demo.check_demo_storage(benchmark)
 
 
-def test_the_dry_run_prices_a_live_run_and_shows_the_apps_larger_maximum(
-    settings, tokenizer, capsys
-) -> None:
-    """The live script requires retries 0, so its numbers are 61 and 16; the app, with 3 retries,
-    can use up to 244, and the dry run says so instead of hiding it."""
+def test_the_dry_run_prices_61_and_does_not_mention_retries(settings, tokenizer, capsys) -> None:
+    """The quick check has the same maximum in the app and in the script (D-076)."""
     services, _ = ready_services(settings, tokenizer)
     services.settings = services.settings.model_copy(update={"max_llm_retries": 3})
     assert demo.main([*ARGS, "--dry-run"], services=services) == 0
     out = capsys.readouterr().out
     assert "at most 61 requests" in out and "typically about 16" in out
-    assert "up to 244" in out and "retries" in out
+    assert "retries" not in out and "244" not in out
+
+
+def test_the_script_prints_text_a_console_cannot_encode(settings, tokenizer, monkeypatch) -> None:
+    """A strict ASCII console must not crash the report: main returns 0 and never raises."""
+    import io
+    import sys
+
+    services, _ = ready_services(settings, tokenizer)
+    real_find = demo.find_document
+    monkeypatch.setattr(demo, "find_document", lambda ing, o, c, name: real_find(ing, o, c, TXT))
+    strict = io.TextIOWrapper(io.BytesIO(), encoding="ascii", errors="strict")
+    monkeypatch.setattr(sys, "stdout", strict)
+    rc = demo.main(["--document", "caf\u00e9 \u2192.txt", "--collection", "mine", "--dry-run"],
+                   services=services)  # fmt: skip
+    assert rc == 0
+
+
+def test_an_error_row_carries_a_friendly_hint(answer_llm) -> None:
+    """Review of groups 8.2 and 8.3, minor: error rows had only the raw error text."""
+    from app.llm import BudgetExceededError, ProviderRequestError, RateLimitedError
+
+    cases = [
+        (RateLimitedError("m: 503 UNAVAILABLE (gave up after 1 attempts)"), "Google is busy"),
+        (BudgetExceededError("daily budget reached"), "daily limit"),
+        (ProviderRequestError("403 PERMISSION_DENIED", 403), "refused the request"),
+        (RuntimeError("something odd"), "Try again"),
+    ]
+    for error, fragment in cases:
+
+        class Boom:
+            def invoke(self, state, error=error):
+                raise error
+
+        rows, _ = run(answer_llm, Boom())
+        assert rows[0]["outcome"] == "error" and fragment in rows[0]["hint"]
+        assert error.args[0][:10] in rows[0]["answer"]  # the raw text is still there for the log

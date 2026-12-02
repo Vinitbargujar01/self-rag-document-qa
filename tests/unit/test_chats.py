@@ -347,3 +347,31 @@ def test_the_migration_adds_feedback_to_an_old_messages_table(tmp_path) -> None:
     con.close()
     db = Database(path)
     assert "feedback" in {r["name"] for r in db.query("PRAGMA table_info(messages)")}
+
+
+# ------------------------------------------- follow-up (D-076): check and store are one step
+
+
+def test_an_exchange_is_stored_only_if_every_cited_document_still_exists() -> None:
+    """The check and the insert happen in one transaction, so a delete cannot slip in between."""
+    import tempfile
+    from pathlib import Path
+
+    from app.storage.chats import ChatStore, Turn
+    from app.storage.db import Database
+
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Database(Path(tmp) / "app.sqlite")
+        exists = {"d1": True}
+        store = ChatStore(db, document_exists=lambda owner, doc: exists.get(doc, False))
+        add_collection(db, "u1", "c1")
+        conv = store.create_conversation("u1", "c1", "t")
+        cite = [{"document_id": "d1", "file_name": "a.txt", "locator": "l", "quote": "q"}]
+        user, bot = (
+            Turn("user", "q"),
+            Turn("assistant", "a", answer_kind="verified", citations=cite),
+        )
+        assert store.add_exchange_if_sources_exist("u1", conv, user, bot) is not None
+        exists["d1"] = False
+        assert store.add_exchange_if_sources_exist("u1", conv, user, bot) is None
+        assert len(store.turns("u1", conv)) == 2  # the second exchange stored nothing

@@ -137,3 +137,7 @@ One line per concept, added in the phase where it first appears.
 - **Cache scope:** which file a cache lives in; the app uses its own cache file so clearing it never touches the benchmark's saved answers.
 - **Feedback signal:** a thumbs up or down a user gives an answer, stored with that answer's trace.
 - **Quick check:** an on-demand test of one uploaded document: the app writes a few questions from its summary, answers them, and shows which were answered, partly answered or not found.
+
+## Phase 8 follow-up
+- **Call policy:** the deadline and the retry count that apply to the model calls of one graph step (carried in the question's state and set around that step), so the model client can stop starting retries once time is up.
+- **Deadline (call level):** the point after which the model client starts no new attempt, backoff sleep or rate-limit wait for the question; a call already in flight can still finish, which is why the bound is about two minutes and not zero.

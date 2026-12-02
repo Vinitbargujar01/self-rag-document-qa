@@ -73,3 +73,22 @@ def test_the_snapshot_loader_default_still_returns_every_chunk(indexed) -> None:
         ready = {c.document_id for c in load_chunks(con, "local", cid, ready_only=True)}
     assert docs[LOG] in everything and docs[LOG] not in ready
     assert docs[NOTES] in ready
+
+
+def test_a_processing_document_does_not_use_up_the_top_k(indexed) -> None:
+    """The ready filter is part of the search, not applied to its top k afterwards: with the best
+    matches in a processing document, the ready one still fills all k places (D-076)."""
+    svc, cid, docs, db_path = indexed
+    set_status(svc, docs[LOG], "processing")
+    with closing(read_connection(db_path)) as con:
+        available = len([c for c in load_chunks(con, "local", cid, ready_only=True)])
+    k = min(5, available)
+    assert k >= 3
+    found = searchers(svc, db_path)["vector"].search(
+        "local", cid, "PX-114 power outage generator", k
+    )
+    assert len(found) == k  # the processing document did not take any of the k places
+    assert {r.document_id for r, _ in found} == {docs[NOTES]}
+    # the keyword search uses the same scope: it finds nothing outside the ready documents
+    keyword = searchers(svc, db_path)["keyword"].search("local", cid, "PX-114 outage", k)
+    assert docs[LOG] not in {r.document_id for r, _ in keyword}

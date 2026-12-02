@@ -105,6 +105,8 @@ def hint(err: ApiError) -> str:
         return "Add an API key in the sidebar to ask questions or make summaries."
     if err.status == 409 and "summary" in err.message.lower():
         return err.message
+    if err.status == 409 and "quick check" in err.message.lower():
+        return f"{err.message} Wait for it to finish."
     if err.status == 409:
         return f"{err.message}. Wait for the running question to finish, then try again."
     if err.status == 429:
@@ -384,9 +386,14 @@ def quick_check_panel(client, doc: dict, has_key: bool) -> None:
                 st.session_state[rows_key] = client.quick_check(doc["id"])["rows"]
         except ApiError as err:
             st.error(hint(err))
-    for row in st.session_state.get(rows_key) or []:
+    rows = st.session_state.get(rows_key)
+    if rows is not None and not rows:
+        st.info("No test questions could be written for this document.")
+    for row in rows or []:
         st.markdown(f"{OUTCOME_ICONS.get(row['outcome'], ':material/help:')} "
                     f"**{row['outcome']}** — {plain(row['question'])}")  # fmt: skip
+        if row.get("hint"):
+            st.caption(plain(row["hint"]))
         st.caption(plain(row["answer"]))
 
 
@@ -429,12 +436,15 @@ FEEDBACK_INDEX = {"up": 1, "down": 0}  # st.feedback("thumbs") returns 1 for up,
 FEEDBACK_VALUE = {1: "up", 0: "down"}
 
 
-def save_feedback(client, message_id: str, key: str) -> None:
-    """The thumbs control changed: store the value (None when it was cleared) with the answer."""
+def save_feedback(client, message_id: str, key: str, previous: int | None = None) -> None:
+    """The thumbs control changed: store the value (None when it was cleared) with the answer.
+    When the save fails the control goes back to `previous`, the stored value, so it never shows
+    a thumb that was not saved (D-076)."""
     value = FEEDBACK_VALUE.get(st.session_state.get(key))
     try:
         client.set_feedback(message_id, value)
     except ApiError as err:
+        st.session_state[key] = previous
         st.toast(f"Could not save your feedback: {hint(err)}", icon=":material/error:")
 
 
@@ -477,9 +487,10 @@ def show_answer(reply: dict, client=None) -> None:
         message_id = reply.get("id") or reply.get("message_id")
         if client is not None and message_id:
             key = f"feedback_{message_id}"
+            stored = FEEDBACK_INDEX.get(reply.get("feedback"))
             st.feedback(
-                "thumbs", key=key, default=FEEDBACK_INDEX.get(reply.get("feedback")),
-                on_change=save_feedback, args=(client, message_id, key),
+                "thumbs", key=key, default=stored,
+                on_change=save_feedback, args=(client, message_id, key, stored),
             )  # fmt: skip
 
 

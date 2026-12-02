@@ -189,3 +189,88 @@ def test_delete_with_a_shared_cache_still_deletes_and_warns(settings, tokenizer,
     assert res.status_code == 200 and res.json()["cache_rows_cleared"] == 0
     assert client.get(f"/collections/{cid}/documents").json() == []
     assert "cache" in caplog.text.lower()
+
+
+def test_a_failure_in_the_chat_cleanup_leaves_the_document_and_a_retry_succeeds(
+    settings, tokenizer, monkeypatch
+):
+    """D-076: the chat cleanup runs first, so when it fails the document is still there and
+    the same delete can simply be run again."""
+    client, services, _ = build_client(settings, tokenizer)
+    cid, doc_id = ready_document(client)
+    store = services.chats.store
+    conv = store.create_conversation("local", cid, "chat")
+    store.add_exchange("local", conv, Turn("user", "what happened?"),
+                       Turn("assistant", "an outage", answer_kind="verified",
+                            citations=cited(doc_id)))  # fmt: skip
+    real = store.remove_answers_citing
+
+    def broken(owner_id, document_id):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(store, "remove_answers_citing", broken)
+    with pytest.raises(RuntimeError, match="disk full"):
+        services.delete_document("local", doc_id)
+    assert [d["id"] for d in client.get(f"/collections/{cid}/documents").json()] == [doc_id]
+    monkeypatch.setattr(store, "remove_answers_citing", real)
+    result = services.delete_document("local", doc_id)
+    assert result["answers_removed"] == 1
+    assert client.get(f"/collections/{cid}/documents").json() == []
+
+
+def test_a_delete_of_an_unknown_document_removes_no_answers(settings, tokenizer):
+    """The ownership check comes first: a wrong id must not remove anyone's answers."""
+    client, services, _ = build_client(settings, tokenizer)
+    cid, _doc = ready_document(client)
+    store = services.chats.store
+    conv = store.create_conversation("local", cid, "chat")
+    store.add_exchange("local", conv, Turn("user", "q"),
+                       Turn("assistant", "a", answer_kind="verified",
+                            citations=cited("no-such-doc")))  # fmt: skip
+    assert client.delete("/documents/no-such-doc").status_code == 404
+    assert len(client.get(f"/conversations/{conv}/messages").json()) == 2
+
+
+def test_an_answer_stored_while_the_delete_waits_is_removed_too(settings, tokenizer, monkeypatch):
+    """Final review, Important 1: the delete waits for the document's lock (a running summary);
+    a question that finishes in that wait still sees the document and stores its answer. The
+    chat cleanup runs again after the document is gone, so that answer does not survive."""
+    client, services, _ = build_client(settings, tokenizer)
+    cid, doc_id = ready_document(client)
+    store = services.chats.store
+    conv = store.create_conversation("local", cid, "chat")
+    real = services.ingestion.delete_document
+
+    def slow_delete(owner_id, document_id):
+        store.add_exchange("local", conv, Turn("user", "late question"),
+                           Turn("assistant", "late answer", answer_kind="verified",
+                                citations=cited(document_id)))  # fmt: skip
+        return real(owner_id, document_id)
+
+    monkeypatch.setattr(services.ingestion, "delete_document", slow_delete)
+    result = services.delete_document("local", doc_id)
+    assert result["answers_removed"] == 1
+    assert client.get(f"/conversations/{conv}/messages").json() == []
+
+
+def test_delete_scrubs_the_file_name_from_titles_and_condensed_questions(settings, tokenizer):
+    """Review of Phase 8, minor: a conversation title or a rewritten question that names the
+    deleted file would keep a trace of it (rule 21). Other collections are left alone."""
+    client, services, _ = build_client(settings, tokenizer)
+    cid, doc_id = ready_document(client)
+    other = client.post("/collections", json={"name": "other"}).json()["id"]
+    store = services.chats.store
+    conv = store.create_conversation("local", cid, "About px114_maintenance_log.txt")
+    keep = store.create_conversation("local", other, "About px114_maintenance_log.txt")
+    store.add_exchange("local", conv, Turn("user", "and then?",
+                       standalone_question="What does PX114_Maintenance_Log.txt say next?"),
+                       Turn("assistant", "hi", answer_kind=None))  # fmt: skip
+    assert client.delete(f"/documents/{doc_id}").status_code == 200
+    titles = {c["id"]: c["title"] for c in client.get(f"/collections/{cid}/conversations").json()}
+    assert "px114" not in titles[conv].lower() and titles[conv] == "About a deleted file"
+    other_titles = client.get(f"/collections/{other}/conversations").json()
+    assert other_titles[0]["title"] == "About px114_maintenance_log.txt"  # another collection
+    turns = store.turns("local", conv)
+    assert "px114" not in (turns[0].standalone_question or "").lower()
+    assert turns[0].content == "and then?"  # the user's own words are untouched
+    assert keep

@@ -276,18 +276,28 @@ def create_app(
         need_key()  # 428: nothing is sent
         if not sentences:
             raise HTTPException(status_code=409, detail="Make the summary first")
-        with keys.hold():  # one key for the whole check
-            rows = run_quick_check(
-                llm=services.llm,
-                graph=services.graph,
-                lookup=chats.lookup,
-                summary=" ".join(text for text, _ in sentences),
-                owner_id=owner,
-                collection_id=ingestion.collection_of(owner, doc_id),
-                document_id=doc_id,
-                n=settings.quick_check_questions,
-                deadline_s=settings.question_time_limit_seconds,
-            )
+        with services.quick_check_lock:  # one check per document at a time (D-076)
+            if doc_id in services.quick_check_running:
+                raise HTTPException(
+                    status_code=409, detail="A quick check of this document is already running."
+                )
+            services.quick_check_running.add(doc_id)
+        try:
+            with keys.hold():  # one key for the whole check
+                rows = run_quick_check(
+                    llm=services.llm,
+                    graph=services.graph,
+                    lookup=chats.lookup,
+                    summary=" ".join(text for text, _ in sentences),
+                    owner_id=owner,
+                    collection_id=ingestion.collection_of(owner, doc_id),
+                    document_id=doc_id,
+                    n=settings.quick_check_questions,
+                    deadline_s=settings.question_time_limit_seconds,
+                )
+        finally:
+            with services.quick_check_lock:
+                services.quick_check_running.discard(doc_id)
         return {"rows": rows}
 
     @app.post("/conversations/{conv_id}/ask")
