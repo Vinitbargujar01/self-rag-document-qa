@@ -105,6 +105,8 @@ def hint(err: ApiError) -> str:
         return "Add an API key in the sidebar to ask questions or make summaries."
     if err.status == 409 and "summary" in err.message.lower():
         return err.message
+    if err.status == 409 and "wait for it to finish" in err.message.lower():
+        return err.message  # the server's text is already a whole instruction
     if err.status == 409 and "quick check" in err.message.lower():
         return f"{err.message} Wait for it to finish."
     if err.status == 409:

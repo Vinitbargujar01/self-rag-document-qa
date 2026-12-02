@@ -396,3 +396,87 @@ def test_a_quick_check_of_another_document_is_not_blocked(api) -> None:
     cid, doc_id = summarized_document(client)
     services.quick_check_running.add("some-other-document")
     assert client.post(f"/documents/{doc_id}/quick-check").status_code == 200
+
+
+# ------------------------------------------- cleanup (D-076): no file names in the server log
+
+
+def test_the_access_log_never_carries_an_uploaded_file_name(caplog) -> None:
+    """uvicorn logs the request line, and an upload puts the file name in it. The log filter
+    masks it, so appdata/server.log keeps no file name, even after the document is deleted."""
+    import logging
+
+    import app.api.main as main
+
+    record = logging.LogRecord(
+        "uvicorn.access", logging.INFO, __file__, 1,
+        '%s - "%s %s HTTP/%s" %d',
+        ("127.0.0.1:5000", "POST", "/collections/c1/documents?filename=Secret%20Plan.pdf", "1.1", 200),  # noqa: E501
+        None,
+    )  # fmt: skip
+    assert main.FileNameFilter().filter(record) is True
+    text = record.getMessage()
+    assert (
+        "Secret" not in text and "filename=***" in text and "POST /collections/c1/documents" in text
+    )
+    other = logging.LogRecord("x", logging.INFO, __file__, 1, "GET /health", None, None)
+    main.FileNameFilter().filter(other)
+    assert other.getMessage() == "GET /health"  # other lines are unchanged
+
+
+def test_start_up_installs_the_file_name_filter_on_the_access_log() -> None:
+    import logging
+
+    import app.api.main as main
+
+    handler = logging.StreamHandler()
+    logger = logging.getLogger("uvicorn.access")
+    logger.addHandler(handler)
+    try:
+        main.install_redaction()
+        assert any(isinstance(f, main.FileNameFilter) for f in handler.filters)
+    finally:
+        logger.removeHandler(handler)
+
+
+# ------------------------------------------- cleanup (D-076): a question and a quick check apart
+
+
+def test_a_quick_check_is_refused_while_a_question_runs(api) -> None:
+    client, services, backend = api
+    cid, doc_id = summarized_document(client)
+    services.questions_running = 1  # a question is streaming right now
+    sent = len(backend.keys_used)
+    res = client.post(f"/documents/{doc_id}/quick-check")
+    assert res.status_code == 409
+    assert (
+        res.json()["detail"]
+        == "A question is running. Wait for it to finish, then run the quick check."
+    )
+    assert len(backend.keys_used) == sent and doc_id not in services.quick_check_running
+
+
+def test_a_question_is_refused_while_a_quick_check_runs(api) -> None:
+    client, services, backend = api
+    client.put("/settings/api-key", json={"key": KEY_A})
+    cid = collection(client)
+    conv = client.post(f"/collections/{cid}/conversations", json={"first_question": "q"}).json()
+    services.quick_check_running.add("some-document")
+    sent = len(backend.keys_used)
+    res = client.post(f"/conversations/{conv['id']}/ask", json={"question": "Which documents?"})
+    assert res.status_code == 409
+    assert (
+        res.json()["detail"] == "A quick check is running. Wait for it to finish, then ask again."
+    )
+    assert len(backend.keys_used) == sent and services.questions_running == 0
+
+
+def test_the_question_count_goes_back_to_zero_after_each_question(api) -> None:
+    client, services, _ = api
+    client.put("/settings/api-key", json={"key": KEY_A})
+    cid = collection(client)
+    conv = client.post(f"/collections/{cid}/conversations", json={"first_question": "q"}).json()
+    for _ in range(2):
+        res = client.post(f"/conversations/{conv['id']}/ask", json={"question": "Which documents?"})
+        assert res.status_code == 200 and sse_events(res.text)[-1][0] == "answer"
+        assert services.questions_running == 0

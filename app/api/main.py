@@ -18,6 +18,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack
@@ -277,6 +278,13 @@ def create_app(
         if not sentences:
             raise HTTPException(status_code=409, detail="Make the summary first")
         with services.quick_check_lock:  # one check per document at a time (D-076)
+            if services.questions_running:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "A question is running. Wait for it to finish, then run the quick check."
+                    ),
+                )
             if doc_id in services.quick_check_running:
                 raise HTTPException(
                     status_code=409, detail="A quick check of this document is already running."
@@ -304,7 +312,20 @@ def create_app(
     def ask(conv_id: str, body: Question):
         chats.store.conversation(owner, conv_id)  # 404 before anything else
         need_key()
+        with services.quick_check_lock:  # a question and a quick check never run together
+            if services.quick_check_running:
+                raise HTTPException(
+                    status_code=409,
+                    detail="A quick check is running. Wait for it to finish, then ask again.",
+                )
+            services.questions_running += 1
         stack = ExitStack()
+
+        def question_done() -> None:
+            with services.quick_check_lock:
+                services.questions_running -= 1
+
+        stack.callback(question_done)
         stack.enter_context(keys.hold())  # one key for the whole question
         events = chats.ask_stream(owner, conv_id, body.question, body.doc_ids)
         try:
@@ -371,6 +392,22 @@ def check_app_storage(settings: Settings) -> None:
         )
 
 
+_FILENAME_QUERY = re.compile(r"(filename=)[^\s&\"]+")
+
+
+class FileNameFilter(logging.Filter):
+    """An upload puts the file name in the URL's query, and the web server's access log prints
+    the request line. This masks the value, so the server log never keeps the name of a file
+    (rule 21: nothing about a deleted document stays behind)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        clean = _FILENAME_QUERY.sub(r"\1***", message)
+        if clean != message:
+            record.msg, record.args = clean, None
+        return True
+
+
 def install_redaction() -> None:
     root = logging.getLogger()
     if not root.handlers:
@@ -378,6 +415,7 @@ def install_redaction() -> None:
     for name in ("", "uvicorn", "uvicorn.error", "uvicorn.access"):
         for handler in logging.getLogger(name).handlers:
             handler.addFilter(RedactingFilter())
+            handler.addFilter(FileNameFilter())
 
 
 def create_from_env() -> FastAPI:

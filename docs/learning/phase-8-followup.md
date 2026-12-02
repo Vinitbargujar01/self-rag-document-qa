@@ -76,9 +76,9 @@ After the first closing commit the owner asked for the remaining findings to be 
 - **Tests:** the vacuous leak test in the chat integration file is removed (LangGraph runs each node in a copy of the context, so a leak cannot be seen from there; the unit test covers the reset).
 
 ## Still open, on purpose
-- **`appdata/server.log`** can keep a deleted file's name in a log line. The log is a local file of the owner's own machine, never served; scrubbing logs after the fact is not attempted.
-- **A quick check and a chat question at the same time** are not stopped: each is bounded by its own limits and the daily budget guard. Two quick checks of one document are stopped (409).
 - **`CappedGraph`** never triggers in a real run: the cap must cover a whole question's call limit, so a started question cannot pass it. It is a second guard, covered by a unit test; this is by design, not a defect.
+- **RAGAS** stays a recorded gap (D-073; the owner confirmed it on 2026-12-02, D-077).
+- Closed afterwards (D-077): the server log no longer keeps file names (the access log's `filename=` is masked), and a question and a quick check are refused while the other runs.
 
 ## Results
 Offline, 0 Gemini requests for the whole follow-up. Full suite 1491 passed, 2 deselected (1455 at the start). Lint, format and spec check clean; evidence digests equal "Evidence before".
