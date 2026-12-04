@@ -13,9 +13,10 @@ the answer. It checks its own work before it answers: this is the Self-RAG idea,
   Files are split into passages that keep their page numbers and headings, and indexed on your own computer.
 - **Ask** a question, a follow-up, a comparison between two documents, or "summarize this document".
 - **Get an answer with sources.** Every claim points to a document, a page or section, and a short quote.
-  A confidence badge and the full reflection trace (each step the system took) are shown with the answer.
-- **Get a refusal when it should.** If the documents do not contain the answer, or the question rests on
-  something they contradict, the app says so instead of guessing.
+  A confidence badge and the full reflection trace (each step the system took) are shown with the answer
+  (on the benchmark the confidence label does not separate passes from failures, so treat it as a hint).
+- **Get a refusal when it should.** If the documents do not contain the answer, the app says so instead of
+  guessing. If the question rests on something they contradict, it usually says so (5 of 7 trap questions passed).
 - **Keep your data.** Documents, chats and the search index live in a folder on your computer (or a Docker volume).
 
 ## Quick start with Docker
@@ -43,8 +44,9 @@ Then ask, one at a time:
 
 > Compare the warranty stated in the user manual with the one in the annual report.
 
-The first answers "2009, in Port Senna." The second answers "41 degrees Celsius". The third finds that the two
-documents disagree (3 years in the manual, 5 years in the report for units sold after 1 July 2025) and says so.
+The first answers "2009, in Port Senna." The second answers "41 degrees Celsius". The third states both values, each
+with its source: 3 years in the manual, and 5 years in the report for units sold after 1 July 2025. In the benchmark it
+did not point out that the two documents disagree.
 
 Check the running container without spending any request: `docker compose exec app python scripts/docker_smoke.py` prints `SMOKE OK`.
 Stop it with `docker compose down` (your documents stay in the `selfrag-data` volume; `docker compose down -v` deletes them).
@@ -57,8 +59,9 @@ Memory use was 547 MiB after an upload in the checks I ran.
   and not read from any file or environment variable inside Docker. Restarting the container forgets it.
 - Your documents are processed on your computer. The local model makes the embeddings; nothing about
   the search index leaves it.
-- The text sent to Gemini is the question and the passages used to answer it, plus the first part of a
-  document when a summary is made. Under Google's
+- What is sent to Gemini: your question; earlier chat turns when you ask a follow-up (the last 3 exchanges, each
+  cut to 1,000 characters); the passages the search finds, all of which are graded for relevance, not only the ones
+  used in the answer; and, when you press **Summarize** on a document, the whole text of that document. Under Google's
   [Gemini API Additional Terms](https://ai.google.dev/gemini-api/terms) (effective March 23, 2026; read on
   2026-12-05), on the free tier Google may use that content and the answers to provide, improve and develop
   its products, and human reviewers may read it (with your account, key and project removed first).
@@ -104,7 +107,7 @@ flowchart TD
 - `is_sup` checks that every claim in the draft is supported by those passages; a partly supported draft is revised.
 - `is_use` checks that the answer actually addresses the question.
 - `rewrite_question` searches again with a better query when nothing useful was found.
-- Limits keep it bounded: at most 2 rewrites, 2 revisions, 20 model calls and 180 seconds per question; then `fallback` gives a "not found" or "partly answered" result.
+- Limits keep it bounded: at most 2 rewrites, 2 revisions and 20 model calls per question, and a soft limit of 180 seconds (the retries of a call in progress can run past it); then `fallback` gives a "not found" or "partly answered" result.
 
 Stack: Python 3.11, LangGraph, Gemini (`gemini-3.5-flash-lite`), local BGE-small embeddings, Chroma, SQLite with FTS5, FastAPI and Streamlit.
 
@@ -118,7 +121,7 @@ comparison and follow-up questions), with a model grading the answers. Three sys
 | questions passed | 69/83 | 70/83 | **73/83** |
 | right passage in the top 5 (hit@5) | 0.91 | 0.95 | **1.00** |
 | MRR | 0.81 | 0.86 | **0.91** |
-| refused when it should | 0.88 | 0.95 | **1.00** |
+| right refuse-or-answer decision (refusal accuracy) | 0.88 | 0.95 | **1.00** |
 | citations valid | 1.00 | 1.00 | 1.00 |
 
 The full system met 13 of 16 targets. Three were **not met**:
@@ -128,7 +131,9 @@ The full system met 13 of 16 targets. Three were **not met**:
 - Agreement between the grading model and a hand check: 0.80 (16 of 20); the target was 0.85.
 
 On 18 held-back questions that were not used during development it passed 13/18. The median question used 5 model calls, and the
-slowest 5% took 16.8 s of processing (waiting for the rate limiter excluded). Details, every missed question and the
+slowest 5% took 16.8 s of processing. That figure leaves out the waits the free tier's rate limit forced (46 s per
+question at the 95th percentile during the run). Switching off revision or rewrite on a 30-question subset changed nothing
+measurable; the report's reading is "no effect shown", not "no effect". Details, every missed question and the
 ablations are in [docs/learning/phase-7.md](docs/learning/phase-7.md).
 
 ## Known limits
@@ -143,7 +148,8 @@ ablations are in [docs/learning/phase-7.md](docs/learning/phase-7.md).
   The `smoke-check` collection the Docker check creates is test data you can delete.
 - **Docker image platforms.** The image was run as a full app on arm64 (Apple silicon). An amd64 image was built and PyTorch imported in it,
   but the whole app was not run there.
-- **One known wrong-premise case.** The answering step never corrects a false premise on its own (question T07 in the benchmark).
+- **A wrong-premise failure.** In one benchmark case (T07) the answer gave the right headcount without saying the
+  premise was false. One fix was tried and not adopted (D-062); another is still open (D-063).
 
 ## Run without Docker
 
@@ -153,7 +159,8 @@ You need Python 3.11 and [uv](https://docs.astral.sh/uv/).
     uv run python scripts/fetch_models.py     # one-time download of the BGE-small model, about 130 MB
     scripts/run_app.sh                         # API on 127.0.0.1:8765, UI on http://127.0.0.1:8501
 
-Enter your key in the UI key panel. Your data goes in an `appdata/` folder.
+Enter your key in the UI key panel. Your data goes in an `appdata/` folder. This route was run on macOS only; the
+script needs a bash shell and `lsof`. On other systems use the Docker route above.
 
 ## Tests
 

@@ -8,6 +8,8 @@ import json
 import re
 from pathlib import Path
 
+from app.config import Settings
+
 ROOT = Path(__file__).resolve().parents[2]
 README = (ROOT / "README.md").read_text()
 REPO_URL = "https://github.com/Vinitbargujar01/self-rag-document-qa"
@@ -144,3 +146,80 @@ def test_readme_tests_need_the_model_first() -> None:
 def test_readme_says_who_built_it() -> None:
     built = section("How it was built")
     assert "Claude Code" in built and "docs/decisions.md" in built
+
+
+# ---- group 9.2 review fixes (2026-12-05): each guards a README claim the review found wrong ----
+
+
+def test_readme_privacy_says_what_is_really_sent() -> None:
+    """Summaries send EVERY passage of the document (plan_batches, at most 12 calls), follow-ups
+    send earlier chat turns, and every retrieved passage is graded (not only the ones used)."""
+    privacy = section("Your Gemini key and your privacy")
+    assert "whole text of that document" in privacy and "Summarize" in privacy
+    assert "earlier chat turns" in privacy and "graded" in privacy
+    assert "first part" not in privacy
+
+
+def test_readme_results_rows_equal_the_report_rows() -> None:
+    """Each README table row must carry the same values, in the same order, as the row of the
+    Phase 7 table it is copied from (a substring anywhere in the file would not catch a swap)."""
+    report = (ROOT / "docs/learning/phase-7.md").read_text()
+    results = section("Results")
+    rows = [  # (README row label, report row label, values)
+        ("questions passed", "pass", ["69/83", "70/83", "73/83"]),
+        ("right passage in the top 5 (hit@5)", "hit@5", ["0.91", "0.95", "1.00"]),
+        ("MRR", "MRR", ["0.81", "0.86", "0.91"]),
+        ("right refuse-or-answer decision", "refusal accuracy", ["0.88", "0.95", "1.00"]),
+        ("citations valid", "citation validity", ["1.00", "1.00", "1.00"]),
+    ]
+    for readme_label, report_label, values in rows:
+        for text, label in ((results, readme_label), (report, report_label)):
+            line = next(ln for ln in text.splitlines() if ln.startswith(f"| {label}"))
+            assert re.findall(r"\d+/\d+|\d\.\d+", line) == values, (label, line)
+
+
+def test_readme_does_not_call_the_refusal_metric_recall() -> None:
+    """eval/baseline_run.py: refusal_accuracy = mean(not_found == should_refuse) over all 83
+    questions, so a false refusal counts against it too."""
+    assert "refused when it should" not in README
+    assert "refusal accuracy" in section("Results")
+
+
+def test_readme_limits_equal_the_settings() -> None:
+    s = Settings()
+    assert (s.max_file_bytes, s.max_docs_per_collection) == (50 * 1024 * 1024, 50)
+    assert s.daily_budget_fraction * 500 == 450
+    how = section("How it works")
+    assert f"at most {s.max_rewrites} rewrites, {s.max_revisions} revisions and " in how
+    assert f"{s.max_llm_calls_per_question} model calls per question" in how
+    assert f"soft limit of {int(s.question_time_limit_seconds)} seconds" in how  # D-075: soft
+
+
+def test_readme_graph_keeps_its_loops_and_exits() -> None:
+    block = re.search(r"```mermaid\n(.*?)```", README, re.S).group(1)
+    arrow = re.compile(r"^\s*(\w+)\s*-->\s*(?:\|[^|]*\|\s*)?(\w+)", re.MULTILINE)
+    edges = set(arrow.findall(block))
+    for edge in [
+        ("revise_answer", "is_sup"),  # the revision loop
+        ("rewrite_question", "retrieve"),  # the rewrite loop
+        ("retrieve", "is_relevant"),
+        ("split_comparison", "retrieve"),
+        ("is_use", "fallback"),  # the cap exits
+        ("is_sup", "fallback"),
+        ("is_relevant", "fallback"),
+    ]:
+        assert edge in edges, f"the diagram lost the edge {edge[0]} -> {edge[1]}"
+
+
+def test_readme_does_not_promise_more_than_was_measured() -> None:
+    what = section("What it does")
+    assert "usually says so" in what and "5 of 7" in what  # trap questions: 5 of 7 passed
+    assert "and says so." not in section("Quick start with Docker")  # C01 states both values
+    assert "states both" in section("Quick start with Docker")
+    limits = section("Known limits")
+    assert "T07" in limits and "never corrects a false premise on its own" not in limits
+    results = section("Results")
+    assert "46 s" in results and "no effect shown" in results  # waits and the ablations
+    assert "does not separate" in what  # confidence badge caveat (phase-7.md)
+    run = section("Run without Docker")
+    assert "macOS" in run and "bash" in run  # the only system it was run on

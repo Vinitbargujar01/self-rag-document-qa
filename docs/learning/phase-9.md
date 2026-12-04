@@ -61,11 +61,11 @@ Verdict "with fixes": no Critical; every plan Review Focus item (stale token, vo
   (6) `.dockerignore` now matches `.env`, `.env.*`, `.DS_Store`, `*.sqlite*` and `*.db` at any depth (`test_dockerignore_matches_secrets_and_databases_at_any_depth`); checked with a real `docker build` on stray files: nested `.env`, `.env.local`, `.env.production`, databases and `.DS_Store` stay out, `.env.example` and `app/storage` (code) stay in.
 - **Minor, left as they are (recorded):** (4) the model is downloaded again after every code change and its revision is not pinned; (5) editing `README.md` invalidates the 2.2 GB dependency layer; (7) some static tests are looser than they look, and the stop logic after the UI starts (`wait -n`) was verified by hand in the container's bash 5.2, not by a test, because macOS's bash 3.2 lacks it; (8) a failed delete in the smoke script can hide the first error; (10) the health check sees only the UI (the script exits when the API exits).
 
-## Group 9.2: README and publishing prep (in progress, 2026-12-05)
+## Group 9.2: README and publishing prep (built, reviewed and fixed 2026-12-05; 0 Gemini requests)
 
 ### (a) What was built
 - **Task 7 (done first: it does not depend on the README, and the README's license check needs the file):** `LICENSE` (MIT, `Copyright (c) 2026 Vinit Bargujar`); the two Mac home-folder paths removed from tracked files (`docs/learning/phase-8.md` one `cd` command, `docs/plans/phase-5.md` a plan-file path); four guard tests in `tests/unit/test_repo_hygiene.py` (license text, no home-folder path in tracked files, no real Google key in tracked files, no tracked file over 5 MB).
-- **Task 6:** `README.md` (11 sections in order: what it does, Docker quick start with 2 sample files and 3 benchmark questions, key and privacy, how it works with a Mermaid graph of all 11 nodes, results with the 3 missed targets, known limits, run without Docker, tests, layout, how it was built, license) and 11 static tests in `tests/unit/test_readme.py` (every number is checked against the report or file it is copied from; links resolve; the diagram lists every node of `app/graph/build.py`; the sample files and questions exist in `eval/`). The 3 questions come from `eval/golden.jsonl` (A01, A09, C01); the sample files are named only, never opened. Status: all 11 pass. The screenshot `docs/images/app.png` (2940x1533, 388 KB) is the owner's capture of the running app, cropped by Claude with a one-off Pillow script to remove the browser's tab and bookmarks bars (personal tabs) and one half-cut line; it shows the sources, the step chips and the opened reflection trace, with an empty key box; it does not show the confidence badge, so the README's alt text does not claim it. The owner may replace it with a fuller shot.
+- **Task 6:** `README.md` (11 sections in order: what it does, Docker quick start with 2 sample files and 3 benchmark questions, key and privacy, how it works with a Mermaid graph of all 11 nodes, results with the 3 missed targets, known limits, run without Docker, tests, layout, how it was built, license) and 17 static tests in `tests/unit/test_readme.py` (each results row is compared row by row with the Phase 7 table; the limits are compared with `Settings`; the diagram lists every node and keeps its loop and exit edges; the privacy text names what is really sent; links resolve; the sample files and questions exist in `eval/`). The 3 questions come from `eval/golden.jsonl` (A01, A09, C01); the sample files are named only, never opened. Status: all 17 pass. The screenshot `docs/images/app.png` (2940x1533, 388 KB) is the owner's capture of the running app, cropped by Claude with a one-off Pillow script to remove the browser's tab and bookmarks bars (personal tabs) and one half-cut line; it shows the sources, the step chips and the opened reflection trace, with an empty key box; it does not show the confidence badge, so the README's alt text does not claim it. The owner may replace it with a fuller shot.
 ### (b) Why this design
 The repository will be public, so a stranger must find no secrets, no machine-specific paths and a clear license. The checks are tests, so a later edit cannot quietly undo them. History is not rewritten: old commits keep the two paths (they show only the Mac user name), because rewriting would change every commit hash the docs cite.
 ### (c) How to run
@@ -73,8 +73,58 @@ The repository will be public, so a stranger must find no secrets, no machine-sp
 ### (d) Test and lint output, history scan, fresh-clone check
 - Task 7 tests: 2 failed first (no `LICENSE`, two paths), then 8 passed in the file; the key and size guards pass because nothing breaks them.
 - **History scan (read-only, 2026-12-05, 125 commits, all branches):** key-shaped strings: 12, all `AIzaFAKE...` test keys, **0 real**; author and committer emails: only the GitHub no-reply address; a `.env` file ever committed: none.
+- **Fresh clone (Task 8, 2026-12-05, 0 Gemini requests; commit `d24de9c`, branch `phase-9-delivery`, cloned into an empty scratch folder with an empty model cache):**
+  - the clone has 264 tracked files, no `.env`, no `storage/`;
+  - README steps in order: `uv sync` ok; `scripts/fetch_models.py` into an empty `HF_HOME` downloaded BGE-small (134 MB, about 7 s); `HF_HUB_OFFLINE=1 uv run pytest -q` -> **1571 passed, 2 skipped, 2 deselected** (the 2 skips are by design: `test_check_demo` needs the benchmark `storage/` and `test_phase7` needs the stored Phase 2 results, both git-ignored local data; the working copy runs them, which is why it shows 1573 passed); ruff check and format clean; spec hash OK;
+  - `scripts/run_app.sh` in the clone (no storage to seed from): UI health `ok` after about 10 s, API `/health` 200 with the token and 403 without it, an empty `appdata/` created, clean shutdown on SIGTERM, ports 8501 and 8765 free again, no error lines in the log;
+  - Docker from the clone: `docker compose build` ok (152 s, image 3.48 GB), healthy, `SMOKE OK`, 0 key variables in the container, `down -v` left no test volume.
+  - Not done: the optional live check (8b) needs the owner's own yes and a stated maximum; and no non-Mac machine was available, so amd64 and Windows runs remain unverified (the README says so for amd64 and, since the review, that the no-Docker route was run on macOS only).
 ### (e) Design rules covered
-D-066 (no key in git) is now a test over every tracked file.
+D-066 (no key in git) is now a test over every tracked file. Rule 21 (no file name in logs) is unchanged. The README follows CLAUDE.md: no file in `eval/corpus` was opened (the sample files are only named and checked for existence), `.env` was never read, and the optional live check was not run.
 ### (f) What to check by hand
+1. Read the README's "Your Gemini key and your privacy" section and the Results table once (they are the parts a stranger will trust most).
+2. Open `docs/images/app.png`: no key, no browser tabs or bookmarks, no private text.
+3. `git ls-files | wc -l` and `git log --all --format='%ae%n%ce' | sort -u`: only the GitHub no-reply address appears.
+4. After publishing: the repository page shows the README, the Mermaid graph and the screenshot, and GitHub lists the license as MIT.
+### (g) Fresh review of the group (2026-12-05, read-only reviewer on the most capable model; range `5f0a794..d24de9c` plus the staged Task 8 note)
+Verdict "with fixes": no code defect; the README understated what is sent to Google and overstated three claims. Every finding was checked against the code or the stored results before it was acted on.
+- **Critical, fixed test first:** the privacy text said a summary sends "the first part of a document". `plan_batches` puts every passage into at most 12 calls, so **the whole text** is sent; follow-ups also send earlier chat turns (3 exchanges, 1,000 characters each) and all retrieved passages are graded. Test `test_readme_privacy_says_what_is_really_sent` RED, then the text rewritten GREEN. (I had written the first version from memory of the design, not from `summarize.py`: that is the flaw.)
+- **Important, fixed test first:** (2) the third example was said to "find that the documents disagree"; the stored answer (`selfrag_full`, C01) states both values with sources and never says they disagree (the hand check also lists C01 as judge-too-lenient): reworded to what was measured; (3) the row "refused when it should" was mislabelled: `refusal_accuracy = mean(not_found == should_refuse)` over all 83 questions, so a false refusal counts against it: renamed; (4) "What it does" promised a refusal when the question rests on something the documents contradict, while the limits admit T07: now "usually says so (5 of 7 trap questions passed)" and the limit describes the one measured failure.
+- **Minor, fixed:** the 180 s limit is soft (D-075): said so; latency and ablation reading added (rate-limit waits 46 s p95; "no effect shown"); confidence-badge caveat added; the README now says the no-Docker route was run on macOS only (the Task 8 note had wrongly said the README already did).
+- **Test gaps, fixed (each mutation-checked where marked):** table rows compared row by row with the report (swapping two MRR values now fails; marked); limits compared with `Settings` (50 MB, 50 documents, 450 of 500, 2/2/20/180); the diagram's loop and exit edges (removing `revise_answer --> is_sup` now fails; marked); privacy needles instead of the word "private".
+- **Minor, left as they are (recorded):** some numbers still have no test of their own (16 of 20, 3 of 5, "5 model calls", "130 MB"); the hygiene tests read the working-tree files of tracked paths, not the committed blobs, and skip binary files; no test compares the README's example answers with `expected_answer`.
+- **Recorded, no change:** old commits still contain the Mac user name in four removed lines (a recorded decision, no history rewrite; the name equals the public GitHub name).
+- **Declined-to-judge items, my rulings:** history rewrite (stands: D-080 call); `.claude/settings.json` public (stands: D-080 call); amd64 not run as a full app (stands: stated in the README); a human redoing the hand check (the owner's, D-072); whether Google's terms are still current (the README links them and says to check; I read them on 2026-12-05); the screenshot's "benchmark" collection (cosmetic); whether the three examples reproduce exactly in a live Docker run (would spend requests; not done).
+- Suite after the fixes: **1579 passed, 2 deselected**; ruff and format clean; spec OK; `uv lock --check` OK; `docker compose config -q` valid.
 
-## Phase summary and checkpoint questions (written at the end of the phase)
+## Phase summary and checkpoint questions (2026-12-05)
+
+### Built
+- **Docker:** CPU-only PyTorch on Linux (direct dependency, CPU index), a `Dockerfile` (non-root user, the BGE model baked in, no key anywhere, no uv cache), `docker/start.sh` (stale token removed, API first, UI second, exits with the failing program's code), `compose.yaml` (one service, UI port on 127.0.0.1 only, the `selfrag-data` volume, 30 s stop grace), `scripts/docker_smoke.py`, a `.dockerignore` that works at any depth.
+- **Delivery:** `README.md` for two readers (Docker quick start with sample files and questions, privacy and key, the graph, results with the three missed targets, known limits), `docs/images/app.png`, an MIT `LICENSE`, public-repo hygiene tests, and a clean history scan.
+- **Numbers:** image 3.48 GB (arm64) / 3.66 GB (amd64); healthy in about 15 s; 547 MiB in use after an upload; offline suite **1579 passed, 2 deselected** (1520 at the start of the phase); a fresh clone passes with an empty model cache (1571 passed, 2 skipped by design); **0 Gemini requests** in the whole phase.
+
+### Why
+The project had to be runnable and judgeable by strangers without leaking a key, opening the API or hiding the misses: one container keeps the API private, the key stays in the UI's memory, and the README states what was measured, what missed and what is sent to Google.
+
+### How to run
+    docker compose up --build      # http://localhost:8501, enter your own key
+    docker compose exec app python scripts/docker_smoke.py   # SMOKE OK, 0 requests
+    env -u GOOGLE_API_KEY -u GEMINI_API_KEY HF_HUB_OFFLINE=1 uv run pytest -q
+
+### Test and lint output (2026-12-05)
+`1579 passed, 2 deselected`; `All checks passed!`; `224 files already formatted`; `OK: SPEC.md matches the approved version`; `docker compose config -q` valid; `docker build --check` no warnings (group 9.1).
+
+### Rules covered
+No key in git, image or compose file (D-066, tests plus real `env` check); API host and token rules unchanged; rule 21 (no file name in logs); CLAUDE.md rules for `eval/corpus`, `.env`, live runs and commits.
+
+### Manual checks
+Group 9.1 section (f) and group 9.2 section (f).
+
+### Left open (owner)
+Approve Phase 9; the merge into `main` (`--no-ff`); the publish command (the owner runs it in Terminal); the optional live check 8b (its maximum stated first, its own yes); replacing the screenshot with a fuller one if wanted.
+
+### Checkpoint questions (answers withheld)
+1. `docker/start.sh` deletes `/data/.token` before it starts the API, although the volume keeps the file between runs. What would the user see in the UI if it did not, and why?
+2. The review found that the README said a summary sends "the first part of a document" to Gemini. Which function showed it was the whole text, why does the difference matter on the free tier, and what did the fix include besides the new wording?
+3. `.gitignore` already excluded `.env`, yet a nested `.env` could still have entered the Docker image. Why, and which patterns fixed it?
