@@ -128,7 +128,7 @@ phase 9), CLAUDE.md, D-066, D-075, D-077, D-079.
 Record every command's output in `docs/learning/phase-9.md` (group 9.1, d).
 
 - [ ] **Step 0:** `docker info` answers (Docker Desktop is running) and at least 10 GB of disk is free (`df -h .`); otherwise stop and tell the owner.
-- [ ] **Step 1:** `docker compose build` (native arm64): succeeds; `docker image ls` size recorded (target under 2.5 GB).
+- [ ] **Step 1:** `docker compose build` (native arm64): succeeds; `docker image ls` size recorded. **Measured 2026-12-05:** 3.48 GB on disk (arm64), 3.66 GB (amd64); the plan's target of 2.5 GB was an estimate and too low: the Python packages alone are 2.2 GB (torch 693 MB). The first build was 5.84 GB because uv's download cache stayed in the layer; fixed test first (`UV_NO_CACHE=1`).
 - [ ] **Step 2:** `docker compose up -d`; `docker compose ps` healthy; `curl -sf http://127.0.0.1:8501/_stcore/health` → `ok`; `curl -s -m 3 http://127.0.0.1:8765/health` fails (not published).
 - [ ] **Step 3:** `docker compose exec app sh -c 'env | grep -c -E "GOOGLE_API_KEY|GEMINI_API_KEY"'` → `0`; `docker compose exec app python scripts/docker_smoke.py` → `SMOKE OK`; `docker stats --no-stream` memory recorded (Review Focus 5).
 - [ ] **Step 4:** No network: `docker run -d --name selfrag-offline --network none -v selfrag-offline:/data <image>`, wait for healthy, then `docker exec selfrag-offline python scripts/docker_smoke.py` → `SMOKE OK` (the model is inside); `docker rm -f selfrag-offline` and `docker volume rm selfrag-offline`.

@@ -50,7 +50,8 @@ def test_linux_torch_comes_from_the_cpu_index() -> None:
 
 
 def test_lock_has_no_gpu_packages() -> None:
-    """The NVIDIA libraries (and triton) are what makes the Linux image 6 to 8 GB."""
+    """The NVIDIA libraries (and triton) are the GPU-only part of torch's Linux build: this
+    app runs on the CPU and never uses them."""
     lock = (ROOT / "uv.lock").read_text()
     assert 'name = "nvidia-' not in lock
     assert 'name = "triton"' not in lock
@@ -309,3 +310,18 @@ def test_compose_volume_and_init_and_health() -> None:
     assert "python" in command and "127.0.0.1:8501/_stcore/health" in command  # no curl in slim
     # the model loads on the first start, so failures in the first minute do not count
     assert int(re.fullmatch(r"(\d+)s", health["start_period"]).group(1)) >= 60
+
+
+def test_dockerfile_does_not_keep_the_uv_cache() -> None:
+    """The first build left 1.7 GB of uv's download cache in the image layer (Task 5)."""
+    sync = next((rest for kw, rest in instructions() if kw == "RUN" and "uv sync" in rest), "")
+    assert sync, "no uv sync step"
+    assert env_values().get("UV_NO_CACHE") == "1" or "--no-cache" in sync
+
+
+def test_start_script_streamlit_does_not_look_up_the_public_ip() -> None:
+    """With headless=true and address 0.0.0.0, Streamlit asks checkip.amazonaws.com for the
+    user's public IP on every start and prints it in the log (found by the group 9.1 review).
+    Naming the browser address by hand skips that lookup."""
+    ui = line_with("streamlit run")
+    assert "--browser.serverAddress localhost" in ui

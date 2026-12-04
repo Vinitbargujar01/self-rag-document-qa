@@ -23,7 +23,7 @@ dependencies = [
 package = false
 
 # Phase 9 (D-080): Linux (the Docker image) gets PyTorch's CPU build, without the NVIDIA GPU
-# libraries (the image stays about 2 GB instead of 6 to 8 GB). macOS keeps the PyPI build.
+# libraries (the finished image measures about 3.5 GB on disk, Task 5). macOS keeps the PyPI build.
 [tool.uv.sources]
 torch = { index = "pytorch-cpu", marker = "sys_platform == 'linux'" }
 

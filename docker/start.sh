@@ -50,8 +50,10 @@ if [ "$READY" != 1 ]; then
 fi
 echo "API ready."
 
+# --browser.serverAddress: without it Streamlit asks checkip.amazonaws.com for this computer's
+# public IP on every start (a third-party request) and prints it in the log.
 SELFRAG_API_URL="$API_URL" streamlit run app/ui/streamlit_app.py \
-  --server.address 0.0.0.0 --server.port 8501 &
+  --server.address 0.0.0.0 --server.port 8501 --browser.serverAddress localhost &
 UI_PID=$!
 
 stop_all() {

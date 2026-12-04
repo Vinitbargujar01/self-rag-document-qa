@@ -63,8 +63,10 @@ and run. Owner's choice (2026-12-04): the GitHub page serves **both** kinds of r
 **Image size.**
 - **2A (picked): CPU-only PyTorch on Linux.** The lockfile gets the official PyTorch CPU index
   for `sys_platform == 'linux'` only (`[tool.uv.sources]` + an explicit `[[tool.uv.index]]`);
-  macOS resolution is unchanged. Expected image about 1.5 to 2.5 GB.
-- 2B: keep PyPI torch: 43 NVIDIA packages on Linux, about 6 to 8 GB. Rejected for download size.
+  macOS resolution is unchanged. The first estimate was 1.5 to 2.5 GB; **measured in Task 5:
+  about 3.5 GB on disk** (the Python packages alone are 2.2 GB, torch 693 MB).
+- 2B: keep PyPI torch: 43 NVIDIA packages on Linux (a rough estimate of 6 to 8 GB, never
+  measured). Rejected for download size.
 
 ## Design
 

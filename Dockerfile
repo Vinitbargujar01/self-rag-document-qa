@@ -13,6 +13,7 @@ RUN useradd --create-home --uid 1000 selfrag \
 
 WORKDIR /app
 ENV UV_PYTHON_DOWNLOADS=never \
+    UV_NO_CACHE=1 \
     UV_LINK_MODE=copy \
     UV_COMPILE_BYTECODE=1 \
     PYTHONUNBUFFERED=1
