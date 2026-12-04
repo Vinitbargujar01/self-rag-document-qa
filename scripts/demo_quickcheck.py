@@ -46,10 +46,10 @@ class CappedGraph:
     def __init__(self, graph, llm, cap: int) -> None:
         self.graph, self.llm, self.cap = graph, llm, cap
 
-    def invoke(self, state):
+    def invoke(self, state, config=None):
         if self.llm.requests_sent >= self.cap:
             raise CapReachedError("the request cap of this run was reached; no more questions")
-        return self.graph.invoke(state)
+        return self.graph.invoke(state, config=config)
 
 
 def check_demo_storage(settings: Settings) -> None:
@@ -168,6 +168,7 @@ def main(argv: list[str] | None = None, *, services: AppServices | None = None) 
                 document_id=doc["id"],
                 n=est["questions"],
                 deadline_s=settings.question_time_limit_seconds,
+                recursion_limit=settings.recursion_limit,
             )
     except Exception as exc:  # noqa: BLE001 - the questions could not even be written
         print(f"STOPPED: {type(exc).__name__}: {redact(str(exc))}")

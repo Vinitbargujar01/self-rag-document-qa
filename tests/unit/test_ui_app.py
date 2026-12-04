@@ -799,3 +799,30 @@ def test_the_question_and_quick_check_conflicts_are_shown_once() -> None:
     for text in ("A question is running. Wait for it to finish, then run the quick check.",
                  "A quick check is running. Wait for it to finish, then ask again."):  # fmt: skip
         assert hint(ApiError(409, "Conflict", text, None)) == text
+
+
+def test_the_key_panel_says_each_key_has_its_own_budget_only_per_project() -> None:
+    """Pre-Phase-9 review (D-079): requests are counted per key (D-066); two keys of one Google
+    project share Google's real limit, so the panel says so."""
+    at = run(FakeClient())
+    assert any("different Google project" in c.value for c in at.sidebar.caption)
+
+
+def test_the_new_409s_get_their_own_advice() -> None:
+    """Review of the D-079 fixes: not 'wait for the running question'."""
+    from app.ui.streamlit_app import hint
+
+    dup = hint(ApiError(409, "DuplicateCollectionError", "a collection named 'M' already exists"))
+    assert "another name" in dup and "running question" not in dup
+    busy = hint(ApiError(409, "DocumentNotReadyError", "document is not indexed yet"))
+    assert "ready" in busy and "running question" not in busy
+
+
+def test_a_too_short_key_is_not_blamed_on_google() -> None:
+    """Manual check of D-079: the key was never sent to Google, so the panel must not say so."""
+    error = ApiError(422, "KeyTooShort", "this is too short to be an API key")
+    at = run(FakeClient(set_key_error=error))
+    at.sidebar.text_input(key="api_key_input").input("abc")
+    at.sidebar.button(key="FormSubmitter:key_form-Check and use").click().run()
+    shown = [str(e.value) for e in at.sidebar.error]
+    assert "this is too short to be an API key" in shown[0] and "Google" not in shown[0]

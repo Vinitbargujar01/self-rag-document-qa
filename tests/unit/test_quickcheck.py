@@ -95,7 +95,7 @@ class FakeGraph:
     def __init__(self, outputs: dict[str, dict] | None = None, fail_on: str | None = None):
         self.outputs, self.fail_on, self.states = outputs or {}, fail_on, []
 
-    def invoke(self, state):
+    def invoke(self, state, config=None):  # LangGraph's signature: the run's config
         self.states.append(state)
         if state["question"] == self.fail_on:
             raise RuntimeError("provider said no")
@@ -201,7 +201,7 @@ def test_an_error_row_never_shows_a_key(answer_llm) -> None:
     remember(key)
 
     class Leaky(FakeGraph):
-        def invoke(self, state):
+        def invoke(self, state, config=None):
             raise RuntimeError(f"request failed for key {key}")
 
     rows, _ = run(answer_llm, Leaky())
@@ -321,7 +321,7 @@ def test_the_live_run_stops_at_the_first_failure_and_prints_the_message(
     services, _ = ready_services(settings, tokenizer)
 
     class Down:
-        def invoke(self, state):
+        def invoke(self, state, config=None):
             raise RuntimeError("HTTP 503 UNAVAILABLE: high demand")
 
     services.graph = Down()
@@ -336,7 +336,7 @@ def test_capped_graph_refuses_to_start_a_question_past_the_cap(settings, tokeniz
     class Counting:
         invoked = 0
 
-        def invoke(self, state):
+        def invoke(self, state, config=None):
             Counting.invoked += 1
             return {"answer_kind": "verified", "answer": "ok"}
 
@@ -394,9 +394,36 @@ def test_an_error_row_carries_a_friendly_hint(answer_llm) -> None:
     for error, fragment in cases:
 
         class Boom:
-            def invoke(self, state, error=error):
+            def invoke(self, state, config=None, error=error):
                 raise error
 
         rows, _ = run(answer_llm, Boom())
         assert rows[0]["outcome"] == "error" and fragment in rows[0]["hint"]
         assert error.args[0][:10] in rows[0]["answer"]  # the raw text is still there for the log
+
+
+class ConfigGraph(FakeGraph):
+    def __init__(self):
+        super().__init__()
+        self.configs = []
+
+    def invoke(self, state, config=None):
+        self.configs.append(config)
+        return super().invoke(state, config=config)
+
+
+def test_each_graph_run_carries_the_recursion_limit(answer_llm) -> None:
+    """Pre-Phase-9 review (D-079): the setting, not LangGraph's default of 25."""
+    graph = ConfigGraph()
+    run(answer_llm, graph, recursion_limit=7)
+    assert graph.configs == [{"recursion_limit": 7}] * 3
+
+
+def test_the_recursion_limit_defaults_to_the_setting(answer_llm) -> None:
+    """Review of the D-079 fixes: a caller that leaves it out gets the setting, not 50."""
+    graph = ConfigGraph()
+    llm, _ = answer_llm(backend_returning("Q1?"), recursion_limit=9)
+    run_quick_check(llm=llm, graph=graph, lookup=lambda owner, ids: {}, summary=SUMMARY,
+                    owner_id="u1", collection_id="c1", document_id="d1", n=1,
+                    deadline_s=180.0, clock=lambda: 1000.0)  # fmt: skip
+    assert graph.configs == [{"recursion_limit": 9}]

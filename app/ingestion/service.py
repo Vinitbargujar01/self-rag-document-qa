@@ -44,6 +44,21 @@ class NotFoundError(LookupError):
     """Unknown id, or an id that belongs to another owner (deliberately indistinguishable)."""
 
 
+class DuplicateCollectionError(RuntimeError):
+    """This owner already has a collection with that name (D-079)."""
+
+
+class _DuplicateUploadError(Exception):
+    """Internal: the same file was stored by an upload that finished first (D-079)."""
+
+    def __init__(self, document_id: str) -> None:
+        self.document_id = document_id
+
+
+class DocumentNotReadyError(ValueError):
+    """The document is not indexed yet (or failed), so it cannot be summarized (D-079)."""
+
+
 class CollectionNeedsReindexError(RuntimeError):
     pass
 
@@ -110,6 +125,10 @@ class IngestionService:
         cid = uuid.uuid4().hex
         snap = self._settings_snapshot()
         with self.db.tx() as con:
+            if con.execute(
+                "SELECT 1 FROM collections WHERE owner_id = ? AND name = ?", (owner_id, name)
+            ).fetchone():
+                raise DuplicateCollectionError(f"a collection named {name!r} already exists")
             con.execute(
                 "INSERT INTO collections (id, owner_id, name, embedding_model, chunk_target_tokens,"
                 " chunk_max_tokens, chunk_overlap_ratio, pipeline_version, created_at)"
@@ -177,30 +196,54 @@ class IngestionService:
         display_name = Path(filename).name[:255] or "upload"
         report = {"validation_notes": checked.notes, "pages": checked.page_count}
         t = now()
-        with self.db.tx() as con:
-            con.execute(
-                "INSERT INTO documents (id, owner_id, collection_id, file_name, stored_name,"
-                " sha256, kind, size_bytes, status, parse_report, created_at, updated_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'processing', ?, ?, ?)",
-                (
-                    doc_id,
-                    owner_id,
-                    collection_id,
-                    display_name,
-                    stored,
-                    digest,
-                    checked.kind,
-                    checked.size_bytes,
-                    dumps(report),
-                    t,
-                    t,
-                ),
-            )
-            con.execute(
-                "INSERT INTO jobs (document_id, owner_id, collection_id, status, step, updated_at)"
-                " VALUES (?, ?, ?, 'queued', 'pending', ?)",
-                (doc_id, owner_id, collection_id, t),
-            )
+        try:
+            with self.db.tx() as con:
+                # Checked again inside the write lock: another upload may have finished since
+                # the checks above (D-079). Either way the file saved above is removed.
+                raced = con.execute(
+                    "SELECT id FROM documents WHERE collection_id = ? AND owner_id = ?"
+                    " AND sha256 = ?",
+                    (collection_id, owner_id, digest),
+                ).fetchone()
+                if raced:
+                    raise _DuplicateUploadError(raced["id"])
+                held = con.execute(
+                    "SELECT COUNT(*) AS n FROM documents WHERE collection_id = ? AND owner_id = ?",
+                    (collection_id, owner_id),
+                ).fetchone()["n"]
+                if held >= self.s.max_docs_per_collection:
+                    raise UploadRejectedError(
+                        "too_many_documents", "collection document limit reached"
+                    )
+                con.execute(
+                    "INSERT INTO documents (id, owner_id, collection_id, file_name, stored_name,"
+                    " sha256, kind, size_bytes, status, parse_report, created_at, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'processing', ?, ?, ?)",
+                    (
+                        doc_id,
+                        owner_id,
+                        collection_id,
+                        display_name,
+                        stored,
+                        digest,
+                        checked.kind,
+                        checked.size_bytes,
+                        dumps(report),
+                        t,
+                        t,
+                    ),
+                )
+                con.execute(
+                    "INSERT INTO jobs (document_id, owner_id, collection_id, status, step,"
+                    " updated_at) VALUES (?, ?, ?, 'queued', 'pending', ?)",
+                    (doc_id, owner_id, collection_id, t),
+                )
+        except _DuplicateUploadError as dup:
+            self.files.delete(owner_id, collection_id, stored)
+            return UploadResult(dup.document_id, "duplicate", checked.kind, checked.notes)
+        except BaseException:
+            self.files.delete(owner_id, collection_id, stored)
+            raise
         return UploadResult(doc_id, "queued", checked.kind, checked.notes)
 
     # ------------------------------------------------------------------------- jobs
@@ -431,7 +474,7 @@ class IngestionService:
         """Manual retry: resets the attempt count. Still respects the daily budget."""
         doc = self._document(owner_id, document_id)
         if doc["status"] != "ready":
-            raise ValueError("document is not indexed yet")
+            raise DocumentNotReadyError("document is not indexed yet")
         self._set_doc(document_id, summary_status="pending", summary_attempts=0)
         return self.summarize_now(document_id)
 

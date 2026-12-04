@@ -120,7 +120,10 @@ class AppServices:
         self.ingestion.delete_document(owner_id, document_id)  # may wait for a running summary
         # An answer that was stored during that wait still saw the document; remove it too.
         answers += self.chats.store.remove_answers_citing(owner_id, document_id)
-        self.chats.store.scrub_file_name(owner_id, collection_id, file_name)
+        # A name another document of the collection still has is not scrubbed (D-079).
+        remaining = self.ingestion.list_documents(owner_id, collection_id)
+        if not any(d["file_name"].lower() == file_name.lower() for d in remaining):
+            self.chats.store.scrub_file_name(owner_id, collection_id, file_name)
         try:
             cleared = self.llm.clear_cache()
         except CacheScopeError:

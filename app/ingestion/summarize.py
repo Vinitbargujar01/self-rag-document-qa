@@ -97,14 +97,13 @@ def summarize_document(
     if not chunks:
         return SummaryResult([], 0, 0)
     tags = {f"S{i + 1}": locator(c, kind) for i, c in enumerate(chunks)}
-    sent_before = llm.requests_sent
-    steps = 0
+    steps = sent = 0
     partial: list[tuple[str, list[str]]] = []
     for batch in plan_batches(chunks, max_calls, batch_tokens):
         passages = "\n\n".join(
             f"[S{i + 1}] ({locator_label(tags[f'S{i + 1}'])})\n{chunks[i].text}" for i in batch
         )
-        out, _ = llm.structured(
+        out, info = llm.structured(
             "summarizer",
             SummaryOutput,
             [
@@ -115,11 +114,12 @@ def summarize_document(
             label="summary map",
         )
         steps += 1
+        sent += info.attempts  # this call's own requests; a cached answer is 0 (D-079)
         partial.extend(_clean(out, {f"S{i + 1}" for i in batch}))
     final = partial
     if steps > 1 and partial:
         listing = "\n".join(f"- {text} [{', '.join(t)}]" for text, t in partial)
-        out, _ = llm.structured(
+        out, info = llm.structured(
             "summarizer",
             SummaryOutput,
             [
@@ -130,6 +130,7 @@ def summarize_document(
             label="summary reduce",
         )
         steps += 1
+        sent += info.attempts
         final = _clean(out, {t for _, ts in partial for t in ts})
     sentences = []
     for text, ts in final:
@@ -138,4 +139,4 @@ def summarize_document(
             if tags[t] not in locs:
                 locs.append(tags[t])
         sentences.append((text, locs))
-    return SummaryResult(sentences, llm.requests_sent - sent_before, steps)
+    return SummaryResult(sentences, sent, steps)

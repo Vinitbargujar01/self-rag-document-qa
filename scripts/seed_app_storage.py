@@ -20,7 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app.retrieval.naive import open_readonly  # noqa: E402
+from app.retrieval.naive import UnsafeReadError, open_readonly  # noqa: E402
 from eval.baseline_run import assert_storage_unchanged, storage_fingerprint  # noqa: E402
 
 
@@ -39,19 +39,25 @@ def seed(source: Path, dest: Path, *, empty_ok: bool = False) -> dict:
     if dest.exists():
         raise FileExistsError(f"{dest} already exists; remove it first to seed again")
     before = storage_fingerprint(source)
-    dest.mkdir(parents=True)
-    src = open_readonly(source / "app.sqlite")
-    out = sqlite3.connect(dest / "app.sqlite")
+    src = open_readonly(source / "app.sqlite")  # refuses a busy WAL before dest exists (D-079)
     try:
-        src.backup(out)
-        documents = out.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
-        chunks = out.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+        dest.mkdir(parents=True)
+        try:
+            out = sqlite3.connect(dest / "app.sqlite")
+            try:
+                src.backup(out)
+                documents = out.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+                chunks = out.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+            finally:
+                out.close()
+            for folder in ("chroma", "files"):
+                if (source / folder).is_dir():
+                    shutil.copytree(source / folder, dest / folder)
+        except BaseException:
+            shutil.rmtree(dest, ignore_errors=True)  # a failed seed never blocks a retry
+            raise
     finally:
-        out.close()
         src.close()
-    for folder in ("chroma", "files"):
-        if (source / folder).is_dir():
-            shutil.copytree(source / folder, dest / folder)
     assert_storage_unchanged(source, before)
     return {"documents": documents, "chunks": chunks, "dest": str(dest)}
 
@@ -68,7 +74,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         report = seed(Path(args.source), Path(args.dest), empty_ok=args.or_empty)
-    except (FileNotFoundError, FileExistsError, ValueError) as exc:
+    except (FileNotFoundError, FileExistsError, ValueError, UnsafeReadError) as exc:
         print(f"cannot seed the app folder: {exc}", file=sys.stderr)
         return 1
     if (
