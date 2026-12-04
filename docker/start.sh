@@ -12,6 +12,17 @@ API_URL="http://127.0.0.1:8765"
 
 unset GOOGLE_API_KEY GEMINI_API_KEY
 
+API_PID=""
+UI_PID=""
+stop_all() {
+  for pid in "$API_PID" "$UI_PID"; do
+    if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi
+  done
+  wait 2>/dev/null || true
+}
+# Installed before anything starts, so a stop signal at any moment ends what is running.
+trap 'stop_all; exit 143' TERM INT
+
 # First start: an empty app folder (there is no storage/ to copy from in the image).
 if [ ! -f "$DATA/app.sqlite" ]; then
   python scripts/seed_app_storage.py --dest "$DATA" --or-empty
@@ -37,15 +48,25 @@ sys.exit(0 if reply.status_code == 200 else 1)
 }
 
 echo "Starting the API..."
+WAIT="${API_WAIT_SECONDS:-90}"
+DEADLINE=$((SECONDS + WAIT))
 READY=0
-for _ in $(seq 1 90); do
-  kill -0 "$API_PID" 2>/dev/null || break  # the API exited: see its output above
+while [ "$SECONDS" -lt "$DEADLINE" ]; do
+  if ! kill -0 "$API_PID" 2>/dev/null; then  # the API exited: report why, with its own code
+    set +e
+    wait "$API_PID"
+    STATUS=$?
+    set -e
+    echo "The API stopped before it was ready (status $STATUS); see its output above." >&2
+    [ "$STATUS" -eq 0 ] && STATUS=1
+    exit "$STATUS"
+  fi
   if [ -f "$DATA/.token" ] && api_ready; then READY=1; break; fi
   sleep 1
 done
 if [ "$READY" != 1 ]; then
-  echo "The API did not start in time." >&2
-  kill "$API_PID" 2>/dev/null || true
+  echo "The API did not start in time ($WAIT s)." >&2
+  stop_all
   exit 1
 fi
 echo "API ready."
@@ -55,12 +76,6 @@ echo "API ready."
 SELFRAG_API_URL="$API_URL" streamlit run app/ui/streamlit_app.py \
   --server.address 0.0.0.0 --server.port 8501 --browser.serverAddress localhost &
 UI_PID=$!
-
-stop_all() {
-  kill "$API_PID" "$UI_PID" 2>/dev/null || true
-  wait 2>/dev/null || true
-}
-trap 'stop_all; exit 143' TERM INT
 
 echo "UI at http://localhost:8501 (once the container's port is published)."
 set +e

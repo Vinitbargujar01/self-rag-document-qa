@@ -12,6 +12,7 @@ services:
     build: .
     image: self-rag-document-qa:local
     init: true  # forwards the stop signal, so `down` ends both programs cleanly
+    stop_grace_period: 30s  # a document being indexed finishes before the program exits
     ports:
       - "127.0.0.1:8501:8501"
     volumes:

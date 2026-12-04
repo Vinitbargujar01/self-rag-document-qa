@@ -325,3 +325,24 @@ def test_start_script_streamlit_does_not_look_up_the_public_ip() -> None:
     Naming the browser address by hand skips that lookup."""
     ui = line_with("streamlit run")
     assert "--browser.serverAddress localhost" in ui
+
+
+def test_dockerignore_matches_secrets_and_databases_at_any_depth() -> None:
+    """Docker matches patterns from the context root only, unlike .gitignore: a nested .env
+    would be ignored by git but copied into the image (group 9.1 review, minor 6)."""
+    lines = [ln.strip() for ln in read(".dockerignore").splitlines()]
+    for must in (
+        "**/.env",
+        "**/.env.*",
+        "!**/.env.example",
+        "**/.DS_Store",
+        "**/*.sqlite*",
+        "**/*.db",
+    ):
+        assert must in lines, f".dockerignore must list {must}"
+
+
+def test_compose_gives_a_running_job_time_to_stop() -> None:
+    """`down` waits for an indexing job to finish (group 9.1 review, minor 3)."""
+    grace = compose()["services"]["app"]["stop_grace_period"]
+    assert int(re.fullmatch(r"(\d+)s", grace).group(1)) >= 30

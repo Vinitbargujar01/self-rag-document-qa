@@ -5,6 +5,12 @@
 .env
 .env.*
 !.env.example
+# Docker matches from the project root only (unlike .gitignore), so say "any depth" too
+**/.env
+**/.env.*
+!**/.env.example
+**/*.sqlite*
+**/*.db
 
 # runtime data (a container keeps its own in the /data volume)
 storage
@@ -21,7 +27,7 @@ eval/results
 .ruff_cache
 **/__pycache__
 **/*.pyc
-.DS_Store
+**/.DS_Store
 
 # not needed to run the app
 tests
