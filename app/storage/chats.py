@@ -230,9 +230,20 @@ class ChatStore:
 
     def scrub_file_name(self, owner_id: str, collection_id: str, file_name: str) -> None:
         """After a document is deleted: its file name no longer stays in this collection's
-        conversation titles or rewritten (standalone) questions, in any letter case. The user's
-        own words are not changed (D-076, rule 21)."""
-        pattern = re.compile(re.escape(file_name), re.IGNORECASE)
+        conversation titles, rewritten (standalone) questions, the app's own answers or stored
+        traces, in any letter case (D-076, D-079, rule 21). The user's own words are not changed."""
+        # whole names only: deleting report.pdf leaves annual_report.pdf alone (D-079)
+        pattern = re.compile(rf"(?<![\w.-]){re.escape(file_name)}(?![\w-])(?!\.\w)", re.IGNORECASE)
+
+        def scrub(value):  # every string inside a stored trace
+            if isinstance(value, str):
+                return pattern.sub("a deleted file", value)
+            if isinstance(value, list):
+                return [scrub(v) for v in value]
+            if isinstance(value, dict):
+                return {k: scrub(v) for k, v in value.items()}
+            return value
+
         with self.db.tx() as con:
             for row in con.execute(
                 "SELECT id, title FROM conversations WHERE owner_id = ? AND collection_id = ?",
@@ -252,6 +263,19 @@ class ChatStore:
                     con.execute(
                         "UPDATE messages SET standalone_question = ? WHERE id = ?",
                         (new, row["id"]),
+                    )
+            for row in con.execute(
+                "SELECT m.id, m.content, m.trace_json FROM messages m JOIN conversations c"
+                " ON c.id = m.conversation_id WHERE m.owner_id = ? AND c.collection_id = ?"
+                " AND m.role = 'assistant'",
+                (owner_id, collection_id),
+            ).fetchall():
+                content = pattern.sub("a deleted file", row["content"])
+                trace = dumps(scrub(json.loads(row["trace_json"])))
+                if content != row["content"] or trace != row["trace_json"]:
+                    con.execute(
+                        "UPDATE messages SET content = ?, trace_json = ? WHERE id = ?",
+                        (content, trace, row["id"]),
                     )
 
     def cites_missing_document(self, owner_id: str, citations: list[dict]) -> bool:

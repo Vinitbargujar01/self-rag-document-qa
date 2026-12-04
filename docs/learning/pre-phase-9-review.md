@@ -1,0 +1,61 @@
+# Pre-Phase-9 review (2026-12-04, branch `pre-phase-9-review`, D-079)
+
+Goal: review the whole codebase before delivery and fix every confirmed bug, test first, with no
+Gemini requests.
+
+## (a) What was built
+A review of `app/`, `eval/` and `scripts/` (code-review skill, high effort) gave 14 findings.
+Each was checked against the code and the decisions:
+
+| # | Finding | Result |
+|---|---|---|
+| 1 | A parse error quoting "503" was retried and opened the circuit breaker | fixed (`app/llm.py`) |
+| 2 | A second key of the same Google project gets its own 450 budget | by design (D-066); key panel now says so |
+| 3 | Any string sent as a key, even "y", was redacted from every log line | fixed: keys under 30 characters refused first |
+| 4 | A duplicate collection name gave 500 with SQLite's text | fixed: 409 with a plain message and UI advice |
+| 5 | A deleted file's name stayed in chat answers and traces (rule 21) | fixed: whole-name scrub, skipped while a same-named document remains |
+| 6 | Two uploads of one file at once: 500 and a file with no record | fixed: checks repeated inside the write transaction, file removed |
+| 7 | The app ignored `recursion_limit` (LangGraph used 25) | fixed in chat, quick check and its demo script |
+| 8 | Summarizing a document that is not ready gave 500 | fixed: 409 with UI advice |
+| 9 | Two threads could both pass the budget at 449 of 450 | fixed: check and count in one locked step (per process) |
+| 10 | Breaker and limiter are per key | by design (D-066) |
+| 11 | A summary's request count included other threads' requests | fixed: counts its own attempts |
+| 12 | A failed seed left a folder that blocked every retry | fixed |
+| 13 | A refused first question leaves an empty conversation | recorded gap (needs a new endpoint; owner chose to record it) |
+| 14 | Empty or huge questions reached the model | fixed: 422 before any call |
+
+A second, fresh review of the fixes (requesting-code-review) found no Critical issues. Its
+Important items (UI advice for the new 409s, a scrub that could rename `annual_report.pdf`, the
+missing D-079) and Minor items (a copied default, a duplicated budget check, an untested limit
+race, a hard-coded "450" in the caption) are fixed.
+
+## (b) Why this design
+- Status codes, not text, decide what is retryable: a model's output can contain any digits.
+- A check and the write that depends on it must run in one transaction, or another request can
+  slip in between them.
+- Rule 21 covers text the app wrote; the user's own words stay as typed (D-076).
+
+## (c) How to run
+`env -u GOOGLE_API_KEY -u GEMINI_API_KEY HF_HUB_OFFLINE=1 uv run pytest -q tests/integration/test_review_fixes_pre9.py`
+
+## (d) Test and lint output (2026-12-04)
+- `HF_HUB_OFFLINE=1 uv run pytest -q`: **1519 passed, 2 deselected**
+- `uv run ruff check --no-cache .`: All checks passed! `ruff format --check`: 215 files already formatted
+- `scripts/check_spec.py`: OK. Gemini requests: 0.
+
+## (e) Design rules covered
+Rule 3 (a refused question stores nothing), rule 13 (recursion limit as a safety net), rule 21
+(delete leaves no file name in app-written text), the CLAUDE.md 450-request stop (budget race).
+
+## (f) Manual checks
+- In the app, create a collection with a name that already exists: the sidebar says "Choose
+  another name."
+- Paste a short string as a key: "this is too short to be an API key"; later log lines are intact.
+
+## (g) Checkpoint questions (answers withheld)
+1. Why was a structured-output parse error able to open the circuit breaker, and why is
+   checking the exception type safer than searching its message?
+2. Two uploads of the same file both passed the duplicate check. What makes the second check
+   inside `db.tx()` safe, when the first check outside it was not?
+3. Deleting `report.pdf` must not change `annual_report.pdf` in a stored answer. Which part of
+   the scrub's pattern prevents that, and why is the scrub skipped entirely in one case?

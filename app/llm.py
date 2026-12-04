@@ -532,6 +532,8 @@ def provider_error(exc: BaseException, limit: int = 300) -> str:
 
 
 def is_retryable(exc: Exception) -> bool:
+    if isinstance(exc, StructuredOutputError):  # its text quotes the model's output (D-079)
+        return False
     code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
     text = str(exc)
     if code in (429, 500, 502, 503, 504):
@@ -566,6 +568,9 @@ class LLMClient:
         self._limiters: dict[tuple[str | None, str], RateLimiter] = {}
         self._limiters_lock = threading.Lock()
         self._semaphore = threading.BoundedSemaphore(settings.max_llm_concurrency)
+        # budget check and count are one step for this process's threads; two processes on one
+        # usage file can still both pass at budget - 1 (D-079)
+        self._budget_lock = threading.Lock()
         self._rng = random.Random(0)
         self._open_until: dict[tuple[str | None, str], float] = {}  # breaker per (key, model)
         self.requests_sent = 0  # this process, all models
@@ -684,6 +689,15 @@ class LLMClient:
                 f"{open_until - self.clock.time():.0f} s more (no request sent)"
             )
         budget = self.daily_budget(model)
+
+        def refuse_if_over_budget() -> None:
+            if self.usage.requests_today(model, counter) >= budget:
+                log_attempt(attempt=0, outcome="blocked", blocked="budget", sent=0)
+                raise BudgetExceededError(
+                    f"{model}: daily budget of {budget} requests reached "
+                    "(resets at midnight Pacific time)"
+                )
+
         estimate = estimate_tokens(messages)
         delay = self.settings.backoff_base_seconds
         while True:
@@ -692,12 +706,7 @@ class LLMClient:
                 raise DeadlineReachedError(
                     "the question's time limit was reached before the call; nothing was sent"
                 )
-            if self.usage.requests_today(model, counter) >= budget:
-                log_attempt(attempt=0, outcome="blocked", blocked="budget", sent=0)
-                raise BudgetExceededError(
-                    f"{model}: daily budget of {budget} requests reached "
-                    "(resets at midnight Pacific time)"
-                )
+            refuse_if_over_budget()  # before any rate-limit wait
             self._wait(info, self._limiter(model, counter).acquire(estimate))
             left = _seconds_left(policy)
             if left is not None and left <= 0:  # the rate-limit wait used up the time
@@ -705,9 +714,11 @@ class LLMClient:
                     "the question's time limit was reached while waiting for the rate limit; "
                     "nothing was sent"
                 )
-            info.attempts += 1
-            self.usage.record_request(model, counter)  # counted when sent, even if it fails
-            self.requests_sent += 1
+            with self._budget_lock:  # calls on other threads cannot pass the check meanwhile
+                refuse_if_over_budget()
+                info.attempts += 1
+                self.usage.record_request(model, counter)  # counted when sent, even if it fails
+                self.requests_sent += 1
             sent_at = self.clock.time()
             try:
                 with self._semaphore:

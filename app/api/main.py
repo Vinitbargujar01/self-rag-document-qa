@@ -34,7 +34,12 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.chat import DocumentNotInCollectionError
 from app.config import PROJECT_ROOT, Settings, get_settings
 from app.ingestion.embed import ModelsMissingError, ensure_local_models
-from app.ingestion.service import CollectionNeedsReindexError, NotFoundError
+from app.ingestion.service import (
+    CollectionNeedsReindexError,
+    DocumentNotReadyError,
+    DuplicateCollectionError,
+    NotFoundError,
+)
 from app.ingestion.validate import UploadRejectedError
 from app.keys import KeyBusyError, KeyCheck, RedactingFilter, check_key, redact, remember
 from app.llm import BudgetExceededError, NoApiKeyError, ProviderRequestError, RateLimitedError
@@ -56,6 +61,8 @@ ERROR_STATUS: list[tuple[type[BaseException], int]] = [
     (DocumentNotInCollectionError, 422),
     (UploadRejectedError, 422),
     (CollectionNeedsReindexError, 409),
+    (DuplicateCollectionError, 409),
+    (DocumentNotReadyError, 409),
     (KeyBusyError, 409),
     (NoApiKeyError, 428),
     (BudgetExceededError, 429),
@@ -145,6 +152,16 @@ def create_app(
             status_code=422,
         )
 
+    def clean_question(text: str) -> str:
+        """Refuse an empty or overlong question before any model call (D-079)."""
+        text = text.strip()
+        if not text or len(text) > settings.max_question_chars:
+            raise HTTPException(
+                status_code=422,
+                detail=f"A question needs 1 to {settings.max_question_chars} characters.",
+            )
+        return text
+
     def need_key() -> None:
         if keys.current().secret is None:
             raise NoApiKeyError("no API key: add one in the key panel (nothing was sent)")
@@ -162,6 +179,12 @@ def create_app(
     def put_key(body: KeyIn):
         if keys.busy:
             raise KeyBusyError("a question or summary is running; try again in a moment")
+        if len(body.key.strip()) < settings.min_credential_chars:  # a typo, not a key (D-079)
+            return JSONResponse(
+                {"error": "KeyCheckFailed", "message": "this is too short to be an API key",
+                 "missing_models": []},
+                status_code=422,
+            )  # fmt: skip
         remember(body.key)  # redacted everywhere from now on, even if the check fails
         result = key_checker(body.key, settings)
         if not result.ok:
@@ -255,7 +278,7 @@ def create_app(
 
     @app.post("/collections/{cid}/conversations")
     def start_conversation(cid: str, body: NewConversation) -> dict:
-        return {"id": chats.start(owner, cid, body.first_question)}
+        return {"id": chats.start(owner, cid, clean_question(body.first_question))}
 
     @app.get("/conversations/{conv_id}/messages")
     def messages(conv_id: str) -> list[dict]:
@@ -302,6 +325,7 @@ def create_app(
                     document_id=doc_id,
                     n=settings.quick_check_questions,
                     deadline_s=settings.question_time_limit_seconds,
+                    recursion_limit=settings.recursion_limit,
                 )
         finally:
             with services.quick_check_lock:
@@ -311,6 +335,7 @@ def create_app(
     @app.post("/conversations/{conv_id}/ask")
     def ask(conv_id: str, body: Question):
         chats.store.conversation(owner, conv_id)  # 404 before anything else
+        question = clean_question(body.question)
         need_key()
         with services.quick_check_lock:  # a question and a quick check never run together
             if services.quick_check_running:
@@ -327,7 +352,7 @@ def create_app(
 
         stack.callback(question_done)
         stack.enter_context(keys.hold())  # one key for the whole question
-        events = chats.ask_stream(owner, conv_id, body.question, body.doc_ids)
+        events = chats.ask_stream(owner, conv_id, question, body.doc_ids)
         try:
             first = next(events)  # validation errors and a first-call failure become HTTP codes
         except BaseException:

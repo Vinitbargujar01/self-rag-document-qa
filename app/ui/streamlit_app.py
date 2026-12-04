@@ -103,6 +103,10 @@ def hint(err: ApiError) -> str:
         return "The app server is not running. Start the app with scripts/run_app.sh."
     if err.status == 428:
         return "Add an API key in the sidebar to ask questions or make summaries."
+    if err.error == "DuplicateCollectionError":
+        return f"{err.message}. Choose another name."
+    if err.error == "DocumentNotReadyError":
+        return "This document is not ready yet. Wait until its status is ready, then try again."
     if err.status == 409 and "summary" in err.message.lower():
         return err.message
     if err.status == 409 and "wait for it to finish" in err.message.lower():
@@ -149,6 +153,10 @@ def key_panel(client, key: dict):
         st.sidebar.markdown(f"Using the key from .env (id `{kid}`).")
     else:
         st.sidebar.caption("No API key yet. Add one to ask questions.")
+    st.sidebar.caption(
+        "Each key gets its own daily budget. Two keys share Google's limit "
+        "unless they come from a different Google project."
+    )
     with st.sidebar.form("key_form", clear_on_submit=True):
         st.text_input(
             "Gemini API key", type="password", key="api_key_input",

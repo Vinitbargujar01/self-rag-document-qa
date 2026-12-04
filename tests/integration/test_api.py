@@ -311,7 +311,7 @@ def test_quick_check_outcomes_are_exactly_answered_with_a_fake_graph(api) -> Non
     cid, doc_id = summarized_document(client)
 
     class Verified:
-        def invoke(self, state):
+        def invoke(self, state, config=None):
             return {**state, "answer_kind": "verified", "answer": "An answer."}
 
     services.graph = Verified()

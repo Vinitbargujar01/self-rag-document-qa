@@ -474,3 +474,14 @@ def test_a_node_refused_after_sending_requests_still_counts_them(make) -> None:
     assert out["llm_calls"] == 1
     stopped = [e for e in out["trace"] if e["decision"] == "time_up"]
     assert stopped and stopped[0]["node"] == "analyze_query"  # the first step that ran out of time
+
+
+def test_the_question_runs_with_the_settings_recursion_limit(make, settings) -> None:
+    """Pre-Phase-9 review (D-079): the app passes settings.recursion_limit, not LangGraph's 25."""
+    service, _, _, _ = make(Script([GOOD]))
+    service.settings = settings.model_copy(update={"recursion_limit": 2})
+    conv = service.start("u1", "c1", "What does warning W-12 mean?")
+    from langgraph.errors import GraphRecursionError
+
+    with pytest.raises(GraphRecursionError):
+        service.ask("u1", conv, "What does warning W-12 mean?")

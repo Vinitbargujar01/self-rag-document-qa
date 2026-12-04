@@ -144,7 +144,8 @@ class ChatService:
         )
         out: GraphState = start
         sent = 0
-        for state in self.graph.stream(start, stream_mode="values"):
+        config = {"recursion_limit": self.settings.recursion_limit}  # not LangGraph's 25
+        for state in self.graph.stream(start, config=config, stream_mode="values"):
             out = state
             entries = state.get("trace") or []
             for entry in entries[sent:]:

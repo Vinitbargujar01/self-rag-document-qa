@@ -141,3 +141,9 @@ One line per concept, added in the phase where it first appears.
 ## Phase 8 follow-up
 - **Call policy:** the deadline and the retry count that apply to the model calls of one graph step (carried in the question's state and set around that step), so the model client can stop starting retries once time is up.
 - **Deadline (call level):** the point after which the model client starts no new attempt, backoff sleep or rate-limit wait for the question; a call already in flight can still finish, which is why the bound is about two minutes and not zero.
+
+## Pre-Phase-9 review
+- **Race condition:** a bug that appears only when two things run at the same moment, such as two uploads both checking "is this file new?" before either one saves it.
+- **Transaction (write lock):** a group of database steps that run as one, so no other writer can slip in between a check and the write that depends on it.
+- **Recursion limit:** LangGraph's maximum number of steps in one graph run, a safety net against endless loops (LangGraph's default is 25; the app's setting is 50).
+- **Redaction:** replacing a secret (here, an API key) with `***` in logs and error messages before anyone sees them.

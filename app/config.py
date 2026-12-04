@@ -150,6 +150,8 @@ class Settings(BaseModel):
     chat_history_turns: int = Field(default=3, gt=0)  # exchanges the condense step sees
     chat_turn_max_chars: int = Field(default=1000, gt=0)  # each history turn is cut to this
     condense_max_chars: int = Field(default=500, gt=0)  # longer standalone -> "too long"
+    max_question_chars: int = Field(default=4000, gt=0)  # the API refuses a longer question
+    min_credential_chars: int = Field(default=30, gt=0)  # Gemini keys are 39; shorter is a typo
 
     # --- overview and comparison paths (stage 4.8, D-060) ---
     max_comparison_targets: int = 4

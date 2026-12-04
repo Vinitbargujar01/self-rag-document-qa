@@ -139,12 +139,15 @@ def run_quick_check(
     n: int,
     deadline_s: float,
     clock: Callable[[], float] = time.monotonic,
+    recursion_limit: int | None = None,
 ) -> list[QuickCheckRow]:
     """Write up to `n` questions from the summary, then run each through `graph` on this
     document alone, with its own time limit. Nothing is written to the chat tables. The run
     stops at the first question that errors or times out (D-043): that row shows a plain message
     and the remaining questions are not run, so a provider outage is not asked about again."""
     rows: list[QuickCheckRow] = []
+    if recursion_limit is None:  # the setting, not a copy of its value (D-079)
+        recursion_limit = llm.settings.recursion_limit
     for question in generate_test_questions(llm, summary, n):
         state = initial_state(
             question,
@@ -156,7 +159,7 @@ def run_quick_check(
             max_llm_retries=0,
         )
         try:
-            out = graph.invoke(state)
+            out = graph.invoke(state, config={"recursion_limit": recursion_limit})
         except Exception as exc:  # noqa: BLE001 - shown as a row, never as a stack trace
             message = f"{type(exc).__name__}: {redact(str(exc))}"[:300]
             rows.append({"question": question, "outcome": "error", "answer": message,
