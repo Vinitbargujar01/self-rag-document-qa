@@ -204,7 +204,9 @@ def send_key(client) -> None:
         st.session_state["key_ok"] = True
     except ApiError as err:
         st.session_state["key_error"] = (
-            f"Google refused this key: {err.message}" if err.status == 422 else hint(err)
+            f"Google refused this key: {err.message}"
+            if err.error == "KeyCheckFailed"  # KeyTooShort never reached Google (D-079)
+            else hint(err)
         )
 
 

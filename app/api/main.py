@@ -181,7 +181,7 @@ def create_app(
             raise KeyBusyError("a question or summary is running; try again in a moment")
         if len(body.key.strip()) < settings.min_credential_chars:  # a typo, not a key (D-079)
             return JSONResponse(
-                {"error": "KeyCheckFailed", "message": "this is too short to be an API key",
+                {"error": "KeyTooShort", "message": "this is too short to be an API key",
                  "missing_models": []},
                 status_code=422,
             )  # fmt: skip

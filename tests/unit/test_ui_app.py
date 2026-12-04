@@ -816,3 +816,13 @@ def test_the_new_409s_get_their_own_advice() -> None:
     assert "another name" in dup and "running question" not in dup
     busy = hint(ApiError(409, "DocumentNotReadyError", "document is not indexed yet"))
     assert "ready" in busy and "running question" not in busy
+
+
+def test_a_too_short_key_is_not_blamed_on_google() -> None:
+    """Manual check of D-079: the key was never sent to Google, so the panel must not say so."""
+    error = ApiError(422, "KeyTooShort", "this is too short to be an API key")
+    at = run(FakeClient(set_key_error=error))
+    at.sidebar.text_input(key="api_key_input").input("abc")
+    at.sidebar.button(key="FormSubmitter:key_form-Check and use").click().run()
+    shown = [str(e.value) for e in at.sidebar.error]
+    assert "this is too short to be an API key" in shown[0] and "Google" not in shown[0]

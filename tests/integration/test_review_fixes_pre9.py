@@ -81,7 +81,7 @@ def test_a_parse_error_quoting_503_is_not_retried_and_leaves_the_breaker_closed(
 def test_a_too_short_key_is_refused_and_never_redacted(api):
     client, _, backend = api
     res = client.put("/settings/api-key", json={"key": "y"})
-    assert res.status_code == 422 and res.json()["error"] == "KeyCheckFailed"
+    assert res.status_code == 422 and res.json()["error"] == "KeyTooShort"
     assert redact("daily budget, key check") == "daily budget, key check"
     assert client.get("/settings/api-key").json()["source"] == "none"
     assert backend.keys_used == []

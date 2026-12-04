@@ -51,6 +51,12 @@ Rule 3 (a refused question stores nothing), rule 13 (recursion limit as a safety
 - In the app, create a collection with a name that already exists: the sidebar says "Choose
   another name."
 - Paste a short string as a key: "this is too short to be an API key"; later log lines are intact.
+- **Done by Claude Code (2026-12-04, 0 requests)** on the real API server with a throwaway data
+  folder and no key, through the UI's own client and `hint()`: a second "Manuals" gave 409 and
+  "a collection named 'Manuals' already exists. Choose another name."; "abc" gave 422 and "this is
+  too short to be an API key". The check found one more bug: the key panel added "Google refused
+  this key:" to every 422, though Google was never asked. Fixed test first (`KeyTooShort`); 1520
+  passed. The Streamlit page itself was not opened (no browser tool in the session).
 
 ## (g) Checkpoint questions (answers withheld)
 1. Why was a structured-output parse error able to open the circuit breaker, and why is
