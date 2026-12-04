@@ -1,0 +1,32 @@
+# Self-RAG Document Q&A (Phase 9, D-080).
+#
+#   docker compose up --build      then open http://localhost:8501 and enter your own Gemini key
+#   docker compose down            stops it; your documents and chats stay in the volume
+#   docker compose down -v         stops it and also deletes the volume (all your data)
+#
+# Nothing is passed in from outside: no env file, no key. The key is entered in the UI key
+# panel and kept in the API's memory only. Only the UI port is published, and only to this
+# computer; the API (port 8765) is not reachable from outside the container.
+services:
+  app:
+    build: .
+    image: self-rag-document-qa:local
+    init: true  # forwards the stop signal, so `down` ends both programs cleanly
+    ports:
+      - "127.0.0.1:8501:8501"
+    volumes:
+      - selfrag-data:/data  # documents, chats, the index and the daily request counter
+    healthcheck:
+      # python:3.11-slim has no curl; the model loads on the first start, hence the long start_period
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+
+volumes:
+  selfrag-data:

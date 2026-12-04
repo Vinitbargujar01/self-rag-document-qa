@@ -18,6 +18,8 @@ Prompts: one prompts module. Code: `app/`, tests: `tests/`, benchmark: `eval/`.
   `--attempts` the per-request log, D-036)
 - Summary diagnostic, offline dry run: `HF_HUB_OFFLINE=1 uv run python scripts/diagnose_summary.py`
   (`--run` is off-limits unless the owner says so)
+- Docker (Phase 9, D-080; sends no request, the key is entered in the UI): `docker compose up --build`,
+  UI at http://localhost:8501; check the running container: `docker compose exec app python scripts/docker_smoke.py`
 
 Spends Gemini requests: state the maximum and ask first.
 - Live tests: `HF_HUB_OFFLINE=1 uv run --env-file .env pytest -m live tests/live`

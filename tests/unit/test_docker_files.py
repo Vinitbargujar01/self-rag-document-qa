@@ -3,15 +3,19 @@ the files as text, need no Docker and send no request.
 
 Task 1: Linux gets PyTorch's CPU build (no NVIDIA GPU packages); macOS is unchanged.
 Task 2: the Dockerfile and .dockerignore.
-Task 3: the container's start script."""
+Task 3: the container's start script.
+Task 4: the compose file."""
 
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import subprocess
 import tomllib
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -265,3 +269,43 @@ def test_streamlit_config_still_local() -> None:
     """The Mac keeps listening on 127.0.0.1 only; the container overrides it on the command line."""
     config = tomllib.loads(read(".streamlit/config.toml"))
     assert config["server"]["address"] == "127.0.0.1"
+
+
+# ---- Task 4: compose.yaml ----
+
+
+def compose() -> dict:
+    return yaml.safe_load(read("compose.yaml")) or {}
+
+
+def test_compose_publishes_only_loopback_8501() -> None:
+    config = compose()
+    assert list(config.get("services", {})) == ["app"]
+    app = config["services"]["app"]
+    assert app["image"] == "self-rag-document-qa:local"
+    assert app["build"] == "."
+    assert app["ports"] == ["127.0.0.1:8501:8501"]  # this computer only; 8765 is never published
+
+
+def test_compose_has_no_key_or_env_file() -> None:
+    config = compose()
+    app = config.get("services", {}).get("app", {})
+    assert "env_file" not in app
+    assert "environment" not in app  # nothing is passed in: the key is entered in the UI
+    text = read("compose.yaml")
+    assert text, "no compose.yaml"
+    for forbidden in ("GOOGLE_API_KEY", "GEMINI_API_KEY", "AIza"):
+        assert forbidden not in text
+
+
+def test_compose_volume_and_init_and_health() -> None:
+    config = compose()
+    app = config["services"]["app"]
+    assert app["volumes"] == ["selfrag-data:/data"]
+    assert "selfrag-data" in config["volumes"]
+    assert app["init"] is True  # forwards the stop signal, so `down` ends both programs
+    health = app["healthcheck"]
+    command = " ".join(health["test"])
+    assert "python" in command and "127.0.0.1:8501/_stcore/health" in command  # no curl in slim
+    # the model loads on the first start, so failures in the first minute do not count
+    assert int(re.fullmatch(r"(\d+)s", health["start_period"]).group(1)) >= 60
