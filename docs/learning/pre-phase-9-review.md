@@ -59,3 +59,17 @@ Rule 3 (a refused question stores nothing), rule 13 (recursion limit as a safety
    inside `db.tx()` safe, when the first check outside it was not?
 3. Deleting `report.pdf` must not change `annual_report.pdf` in a stored answer. Which part of
    the scrub's pattern prevents that, and why is the scrub skipped entirely in one case?
+
+## Checkpoint answers (written by Claude Code at the owner's request, 2026-12-04)
+1. `is_retryable()` searched the error text for "503", "429", "UNAVAILABLE" or "RESOURCE_EXHAUSTED". A
+   parse error quotes the model's output, which can contain any of these (a part number like 1503),
+   so it was retried up to 3 times and then opened the breaker for 5 minutes. The exception type is
+   set by our code, so no document or model text can change the decision.
+2. `db.tx()` starts with `BEGIN IMMEDIATE` and holds the write lock until commit, so only one upload
+   can be between its check and its insert. The second upload waits, finds the first one's row,
+   returns "duplicate" and deletes its own saved file. The first check had no lock, so two uploads
+   could both see "new".
+3. The lookbehind `(?<![\w.-])` matches `report.pdf` only when no letter, digit, `_`, `.` or `-` comes
+   right before it, so `annual_report.pdf` is left alone (the lookaheads do the same after the name).
+   The scrub is skipped entirely when another document of the collection still has the same file
+   name (duplicates are found by content, so two files can share a name).
