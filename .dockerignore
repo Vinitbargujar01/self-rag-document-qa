@@ -1,0 +1,28 @@
+# What never goes into the image (Phase 9, D-080). Docker matches these from the project root,
+# so "storage" is the runtime-data folder only: app/storage (code) stays in.
+
+# secrets: the key is entered in the UI key panel, never baked in
+.env
+.env.*
+!.env.example
+
+# runtime data (a container keeps its own in the /data volume)
+storage
+appdata
+eval/results
+
+# git and tool folders
+.git
+.venv
+.claude
+.superpowers
+.vscode
+.pytest_cache
+.ruff_cache
+**/__pycache__
+**/*.pyc
+.DS_Store
+
+# not needed to run the app
+tests
+docs
