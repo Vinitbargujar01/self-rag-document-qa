@@ -61,13 +61,19 @@ Verdict "with fixes": no Critical; every plan Review Focus item (stale token, vo
   (6) `.dockerignore` now matches `.env`, `.env.*`, `.DS_Store`, `*.sqlite*` and `*.db` at any depth (`test_dockerignore_matches_secrets_and_databases_at_any_depth`); checked with a real `docker build` on stray files: nested `.env`, `.env.local`, `.env.production`, databases and `.DS_Store` stay out, `.env.example` and `app/storage` (code) stay in.
 - **Minor, left as they are (recorded):** (4) the model is downloaded again after every code change and its revision is not pinned; (5) editing `README.md` invalidates the 2.2 GB dependency layer; (7) some static tests are looser than they look, and the stop logic after the UI starts (`wait -n`) was verified by hand in the container's bash 5.2, not by a test, because macOS's bash 3.2 lacks it; (8) a failed delete in the smoke script can hide the first error; (10) the health check sees only the UI (the script exits when the API exits).
 
-## Group 9.2: README and publishing prep (not started)
+## Group 9.2: README and publishing prep (in progress, 2026-12-05)
 
 ### (a) What was built
+- **Task 7 (done first: it does not depend on the README, and the README's license check needs the file):** `LICENSE` (MIT, `Copyright (c) 2026 Vinit Bargujar`); the two Mac home-folder paths removed from tracked files (`docs/learning/phase-8.md` one `cd` command, `docs/plans/phase-5.md` a plan-file path); four guard tests in `tests/unit/test_repo_hygiene.py` (license text, no home-folder path in tracked files, no real Google key in tracked files, no tracked file over 5 MB).
 ### (b) Why this design
+The repository will be public, so a stranger must find no secrets, no machine-specific paths and a clear license. The checks are tests, so a later edit cannot quietly undo them. History is not rewritten: old commits keep the two paths (they show only the Mac user name), because rewriting would change every commit hash the docs cite.
 ### (c) How to run
+    env -u GOOGLE_API_KEY -u GEMINI_API_KEY HF_HUB_OFFLINE=1 uv run pytest tests/unit/test_repo_hygiene.py -q
 ### (d) Test and lint output, history scan, fresh-clone check
+- Task 7 tests: 2 failed first (no `LICENSE`, two paths), then 8 passed in the file; the key and size guards pass because nothing breaks them.
+- **History scan (read-only, 2026-12-05, 125 commits, all branches):** key-shaped strings: 12, all `AIzaFAKE...` test keys, **0 real**; author and committer emails: only the GitHub no-reply address; a `.env` file ever committed: none.
 ### (e) Design rules covered
+D-066 (no key in git) is now a test over every tracked file.
 ### (f) What to check by hand
 
 ## Phase summary and checkpoint questions (written at the end of the phase)

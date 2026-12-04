@@ -104,7 +104,7 @@ Start the app (`scripts/run_app.sh`), open a conversation that has answers (a ke
 - **Dry run on the real data (2026-12-01, 0 requests, keys unset):** `halcyon7_user_manual.docx`, collection `benchmark`: questions 3; **at most 61 requests, typically about 16**; today 45 of 450 used, so **at most 106 of 450** after the run. "dry run: nothing was sent"; usage was 45 of 450 before and after, and the evidence digests are unchanged.
 - **Live run (the owner's separate yes; the owner runs it in Terminal; at most 61 requests):**
 
-      cd /Users/vinitbargujar/Downloads/VINIT/Self_Rag_Project
+      cd <the project folder>
       HF_HUB_OFFLINE=1 SELFRAG_MAX_LLM_RETRIES=0 SELFRAG_STORAGE_DIR=appdata uv run --env-file .env python scripts/demo_quickcheck.py --document halcyon7_user_manual.docx --max-requests 61
 
   Do not use the app or the key elsewhere while it runs. Expect about 1 to 2 minutes. A good result: three rows (each `[answered]`, `[partly answered]` or `[not found]`), `requests sent: N` with N typically around 16 and never above 61, and exit code 0.
