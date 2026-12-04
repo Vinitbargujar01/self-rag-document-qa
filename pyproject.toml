@@ -15,11 +15,22 @@ dependencies = [
     "python-docx>=1.2.0",
     "sentence-transformers>=6.3.0",
     "streamlit>=1.67.0",
+    "torch>=2.15.0,<2.16",
     "uvicorn>=0.55.0",
 ]
 
 [tool.uv]
 package = false
+
+# Phase 9 (D-080): Linux (the Docker image) gets PyTorch's CPU build, without the NVIDIA GPU
+# libraries (the image stays about 2 GB instead of 6 to 8 GB). macOS keeps the PyPI build.
+[tool.uv.sources]
+torch = { index = "pytorch-cpu", marker = "sys_platform == 'linux'" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
