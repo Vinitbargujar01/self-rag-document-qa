@@ -59,7 +59,7 @@ Memory use was 547 MiB after an upload in the checks I ran.
   and not read from any file or environment variable inside Docker. Restarting the container forgets it.
 - Your documents are processed on your computer. The local model makes the embeddings; nothing about
   the search index leaves it.
-- What is sent to Gemini: your question; earlier chat turns when you ask a follow-up (the last 3 exchanges, each
+- What is sent to Gemini: your question; earlier chat turns whenever the conversation already has some (the last 3 exchanges, each
   cut to 1,000 characters); the passages the search finds, all of which are graded for relevance, not only the ones
   used in the answer; and, when you press **Summarize** on a document, the whole text of that document. Under Google's
   [Gemini API Additional Terms](https://ai.google.dev/gemini-api/terms) (effective March 23, 2026; read on
