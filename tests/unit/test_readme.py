@@ -227,3 +227,15 @@ def test_readme_does_not_promise_more_than_was_measured() -> None:
     assert "does not separate" in what  # confidence badge caveat (phase-7.md)
     run = section("Run without Docker")
     assert "macOS" in run and "bash" in run  # the only system it was run on
+
+
+def test_readme_limits_say_what_a_google_503_is() -> None:
+    """Found in the live tests of 2026-12-05: Google's free tier answered 4 of 32 requests
+    (second test) and 1 of 7 (first test) with HTTP 503 UNAVAILABLE. The app retries
+    (Settings.max_llm_retries) and then pauses that model (Settings.circuit_cooldown_seconds);
+    a visitor must be told it is temporary."""
+    s = Settings()
+    limits = section("Known limits")
+    assert "503" in limits and "temporary" in limits
+    assert f"up to {s.max_llm_retries} times" in limits
+    assert f"{int(s.circuit_cooldown_seconds // 60)} minutes" in limits

@@ -151,6 +151,9 @@ ablations are in [docs/learning/phase-7.md](docs/learning/phase-7.md).
   The `smoke-check` collection the Docker check creates is test data you can delete.
 - **Docker image platforms.** The image was run as a full app on arm64 (Apple silicon). An amd64 image was built and PyTorch imported in it,
   but the whole app was not run there.
+- **Google's free tier is sometimes busy.** It can answer a request with a temporary `503 UNAVAILABLE` error
+  (it did for 5 of the 39 requests sent in the two Docker checks of the last phase). The app retries a call up to 3 times with waiting in
+  between and, if that fails too, shows Google's message and pauses calls to that model for 5 minutes. Ask again a little later.
 - **A wrong-premise failure.** In one benchmark case (T07) the answer gave the right headcount without saying the
   premise was false. One fix was tried and not adopted (D-062); another is still open (D-063).
 
