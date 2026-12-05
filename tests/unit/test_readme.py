@@ -109,6 +109,10 @@ def test_readme_quick_start_matches_the_docker_files() -> None:
     assert "http://localhost:8501" in quick
     assert "docker compose exec app python scripts/docker_smoke.py" in quick
     assert "docker compose down" in quick
+    # a fresh volume has no collection, and the upload box only appears once one exists (found
+    # in the live check, 2026-12-05): the quick start must say so before it says "upload"
+    assert "New collection name" in quick and "Create" in quick
+    assert quick.index("New collection name") < quick.index("upload two of the sample files")
     assert "selfrag-data" in (ROOT / "compose.yaml").read_text()
 
 

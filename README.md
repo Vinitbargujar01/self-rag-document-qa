@@ -31,6 +31,9 @@ The first build takes a few minutes and produces an image of about 3.48 GB (the 
 and PyTorch are inside it). When it says the UI is up, open <http://localhost:8501> and paste your key
 into the key panel. The key stays in the app's memory only.
 
+A new install has no collections, and the upload box appears only once one exists: in the sidebar type a name under
+**New collection name** (for example `demo`) and press **Create**.
+
 To try it, upload two of the sample files from this repository's `eval/corpus/` folder (use the upload box; do not edit them):
 
 - `halcyon7_user_manual.docx`
