@@ -16,7 +16,7 @@ both turns.
 
 **Tech stack:** Python 3.11, LangGraph, SQLite, pytest, ruff. No new library.
 
-**Spec:** approved design `/Users/vinitbargujar/.claude/plans/purring-giggling-lemur-of-f26459e0-a204-4022-bce6-a0e221027e39.md`; docs/SPEC.md:30, :41, :54, phase 5; D-009, D-010, D-014, D-051.
+**Spec:** approved design (a plan file kept outside the repository, not tracked); docs/SPEC.md:30, :41, :54, phase 5; D-009, D-010, D-014, D-051.
 
 ## Global constraints
 - Offline tests only: `HF_HUB_OFFLINE=1 uv run pytest -q`; fakes from `tests/conftest.py` (`answer_llm`, `FakeAnswerBackend`, `service`, `build_index`).

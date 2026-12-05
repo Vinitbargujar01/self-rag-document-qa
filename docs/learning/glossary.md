@@ -147,3 +147,17 @@ One line per concept, added in the phase where it first appears.
 - **Transaction (write lock):** a group of database steps that run as one, so no other writer can slip in between a check and the write that depends on it.
 - **Recursion limit:** LangGraph's maximum number of steps in one graph run, a safety net against endless loops (LangGraph's default is 25; the app's setting is 50).
 - **Redaction:** replacing a secret (here, an API key) with `***` in logs and error messages before anyone sees them.
+
+## Phase 9
+- **Docker image:** a sealed, read-only package holding the app, its Python packages and the model files, built once from a `Dockerfile` and started the same way on any machine.
+- **Container:** a running copy of an image, isolated from the rest of the computer; stopping it throws away everything not stored in a volume.
+- **Volume:** a folder Docker keeps outside the container (here `selfrag-data`, mounted at `/data`), so documents, chats and the request counter survive a restart.
+- **Docker Compose:** a small file (`compose.yaml`) that records how to run the container (ports, volume, health check), so one command starts it.
+- **`.dockerignore`:** a list of files Docker must not copy into the image, here secrets (`.env`), runtime data and caches.
+- **Port publishing:** making a container's port reachable from the host; `127.0.0.1:8501:8501` means only this computer can open it.
+- **Package index (CPU wheel):** a server that hands out Python packages; PyTorch's CPU index serves the smaller `+cpu` build of torch without the NVIDIA GPU libraries.
+- **Start script:** the file the container runs first (`docker/start.sh`); it starts the API, waits until it is healthy, then starts the UI.
+- **Init process:** a tiny first process (`init: true`) that forwards stop signals and cleans up, so `docker compose down` stops both programs cleanly.
+- **Mermaid:** a text format for diagrams that GitHub draws inside a README.
+- **MIT license:** a short permissive license: anyone may use, copy and change the code if they keep the copyright line.
+- **Fresh clone:** a new copy of the repository made with `git clone`, containing only tracked files; it shows what a stranger gets.
