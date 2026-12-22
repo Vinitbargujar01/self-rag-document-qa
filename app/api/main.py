@@ -41,7 +41,15 @@ from app.ingestion.service import (
     NotFoundError,
 )
 from app.ingestion.validate import UploadRejectedError
-from app.keys import KeyBusyError, KeyCheck, RedactingFilter, check_key, redact, remember
+from app.keys import (
+    KeyBusyError,
+    KeyCheck,
+    RedactingFilter,
+    check_key,
+    clean_record,
+    redact,
+    remember,
+)
 from app.llm import BudgetExceededError, NoApiKeyError, ProviderRequestError, RateLimitedError
 from app.quickcheck import quick_check_estimate, run_quick_check
 from app.storage.chats import ConversationNotFoundError
@@ -427,10 +435,7 @@ class FileNameFilter(logging.Filter):
     (rule 21: nothing about a deleted document stays behind)."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        message = record.getMessage()
-        clean = _FILENAME_QUERY.sub(r"\1***", message)
-        if clean != message:
-            record.msg, record.args = clean, None
+        clean_record(record, lambda text: _FILENAME_QUERY.sub(r"\1***", text))
         return True
 
 

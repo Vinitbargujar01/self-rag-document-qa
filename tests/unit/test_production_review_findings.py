@@ -5,14 +5,16 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 
 import docx
 import httpx
 import pytest
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+from uvicorn.logging import AccessFormatter
 
-from app.api.main import sse
+from app.api.main import FileNameFilter, sse
 from app.chat import ChatService
 from app.config import get_settings
 from app.graph.nodes import (
@@ -27,6 +29,7 @@ from app.ingestion.chunk import Chunker
 from app.ingestion.parse import Block, parse_docx, parse_md
 from app.ingestion.service import NotFoundError
 from app.ingestion.summarize import SummaryOutput, SummarySentence, summarize_document
+from app.keys import RedactingFilter, remember
 from app.llm import LLMClient, UsageStore, network_error
 from app.retrieval.naive import ChunkRecord
 from app.retrieval.overview import OverviewPaths, missing_summaries, service_summaries
@@ -429,3 +432,30 @@ def test_the_summary_diagnostic_can_call_its_own_backend() -> None:
     backend._models[("m", "SummaryOutput", "function_calling")] = Runnable()
     parsed, *_ = backend.invoke_structured("m", SummaryOutput, [("human", "q")], 0.0)
     assert parsed.sentences == []
+
+
+# ------------------------------------------------------------------ server log (live check)
+
+
+@pytest.mark.parametrize(
+    ("path", "secret"),
+    [("/collections/c1/documents?filename=Secret%20plan.pdf", "Secret"),
+     (f"/x?key={KEY_A}", KEY_A)],
+)  # fmt: skip
+def test_the_servers_own_log_format_still_works_after_masking(path, secret) -> None:
+    """Found in the owner's live check: every upload printed a logging error, because the
+    masked record had lost the fields uvicorn's formatter reads."""
+    remember(KEY_A)
+    line = access_line(path)
+    assert secret not in line and "127.0.0.1:5" in line and "POST" in line and "200 OK" in line
+
+
+def access_line(path: str) -> str:
+    record = logging.LogRecord(
+        "uvicorn.access", logging.INFO, __file__, 1, '%s - "%s %s HTTP/%s" %d',
+        ("127.0.0.1:5", "POST", path, "1.1", 200), None,
+    )  # fmt: skip
+    for log_filter in (RedactingFilter(), FileNameFilter()):
+        assert log_filter.filter(record)
+    form = '%(client_addr)s - "%(request_line)s" %(status_code)s'
+    return AccessFormatter(form, use_colors=False).format(record)

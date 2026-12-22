@@ -54,14 +54,27 @@ def redact(text: str) -> str:
     return text
 
 
+def clean_record(record: logging.LogRecord, clean: Callable[[str], str]) -> None:
+    """Cleans a log record's message. The arguments are cleaned one by one and kept, because
+    uvicorn's access formatter reads them (D-082); if that is not enough to clean the whole
+    message, the message is replaced and the arguments are dropped."""
+    message = record.getMessage()
+    cleaned = clean(message)
+    if cleaned == message:
+        return
+    if isinstance(record.args, tuple):
+        args = record.args
+        record.args = tuple(clean(a) if isinstance(a, str) else a for a in args)
+        if record.getMessage() == cleaned:
+            return
+    record.msg, record.args = cleaned, None
+
+
 class RedactingFilter(logging.Filter):
     """A logging filter that removes known keys from a record's final message."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        message = record.getMessage()
-        clean = redact(message)
-        if clean != message:
-            record.msg, record.args = clean, None
+        clean_record(record, redact)
         if record.exc_info:  # tracebacks too (review fix 3)
             record.exc_text = redact(logging.Formatter().formatException(record.exc_info))
             record.exc_info = None
