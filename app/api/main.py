@@ -109,7 +109,8 @@ class KeyIn(BaseModel):
 
 
 def sse(event: str, data: dict) -> str:
-    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+    # ASCII only: a raw U+2028, U+2029 or U+0085 is a line break for the reader (D-082)
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
 def create_app(

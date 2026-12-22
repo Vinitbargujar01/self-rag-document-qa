@@ -39,6 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from pydantic import BaseModel, Field  # noqa: E402
 
+from app import prompts  # noqa: E402
 from app.config import Settings, get_settings  # noqa: E402
 from app.ingestion.summarize import SummaryOutput, summarize_document  # noqa: E402
 from app.llm import GeminiBackend, LLMClient, Messages, UsageStore, provider_error  # noqa: E402
@@ -110,7 +111,11 @@ def rebuild_calls(settings: Settings) -> list[Call]:
             except _CapturedError as cap:
                 system, human = cap.messages[0][1], cap.messages[-1][1]
                 step = "reduce" if "Partial summary sentences" in human else "map"
-                version = "summary-reduce-1" if step == "reduce" else "summary-map-1"
+                version = (
+                    prompts.SUMMARY_REDUCE_VERSION
+                    if step == "reduce"
+                    else prompts.SUMMARY_MAP_VERSION
+                )
                 calls.append(
                     Call(LABEL[name], step, version, cap.messages, len(system) + len(human))
                 )
@@ -134,14 +139,15 @@ class _ModeBackend(GeminiBackend):
         super().__init__(timeout)
         self.method = method
 
-    def _runnable(self, model, schema, temperature):
+    def _runnable(self, model, schema, temperature, api_key=None):
         from langchain_google_genai import ChatGoogleGenerativeAI
 
         key = (model, schema.__name__, self.method)
         if key not in self._models:
             llm = ChatGoogleGenerativeAI(
-                model=model, temperature=temperature, max_retries=0, timeout=self.timeout
-            )
+                model=model, temperature=temperature, max_retries=0, timeout=self.timeout,
+                **({"google_api_key": api_key} if api_key is not None else {}),
+            )  # fmt: skip
             self._models[key] = llm.with_structured_output(
                 schema, method=self.method, include_raw=True
             )

@@ -120,6 +120,8 @@ def hint(err: ApiError) -> str:
     if err.status == 429:
         return ("This key has reached its daily limit (it resets at midnight Pacific time). "
                 "Change the key in the sidebar or try again tomorrow.")  # fmt: skip
+    if err.error == "ProviderUnreachableError":
+        return "The app could not reach Google. Check your internet connection and try again."
     if err.status == 503:
         return f"Google is busy right now ({err.message}). Try again in a few minutes."
     if err.status == 502 and err.provider_status in (400, 401, 403):
@@ -363,7 +365,14 @@ def documents_view(client, collection: dict, docs: list[dict], has_key: bool) ->
                     try:
                         with st.spinner("Summarizing..."):
                             done = client.summarize(doc["id"])["summary_status"]
-                        st.session_state["doc_note"] = f"{plain(doc['file_name'])}: summary {done}."
+                        name = plain(doc["file_name"])
+                        if done == "done":
+                            st.session_state["doc_note"] = f"{name}: summary done."
+                        else:  # an HTTP 200 whose summary was not made (D-082)
+                            why = client.report(doc["id"]).get("summary_error") or done
+                            note = (f"{name}: the summary was not made ({plain(why)}). "
+                                    "Press Summarize again to retry.")  # fmt: skip
+                            st.session_state["upload_notes"] = [("error", note)]
                         st.rerun()
                     except ApiError as err:
                         st.error(hint(err))
@@ -637,6 +646,13 @@ def chat_view(client, collection: dict, all_docs: list[dict], has_key: bool) -> 
 
 
 def main() -> None:
+    try:
+        app_page()
+    finally:  # a starter that could not be asked must not be asked by a later click (D-082)
+        st.session_state.pop("starter", None)
+
+
+def app_page() -> None:
     st.set_page_config(page_title="Self-RAG documents", layout="wide")
     inject_style()
     st.logo(str(LOGO_PATH), size="large", icon_image=str(LOGO_ICON_PATH))

@@ -52,6 +52,8 @@ class GraphState(TypedDict, total=False):
     verified_not_covered: list[str]  # not_covered of that same pass
     sub_questions: list[str]  # comparison: one per target
     answer_kind: str | None  # verified | partial | not_found
+    # global, D-082: ready documents a collection overview could not use (no summary yet)
+    summaries_missing: list[str]
     # global, D-064 (Phase 5): the question made standalone by condensing (none without history)
     standalone_question: str
     # global, D-075 (Phase 8): the question's time limit; absent = no limit (evaluation runners)

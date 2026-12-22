@@ -81,6 +81,10 @@ def make_prefix(title: str, section_path: tuple[str, ...]) -> str:
     return "\n".join(lines) + "\n\n"
 
 
+MIN_BODY_TOKENS = 100  # less room than this for text beside the prefix: shorten the prefix
+SHORT_HEADING_CHARS = 120
+
+
 def chunk_id(document_id: str, index: int, text: str) -> str:
     return hashlib.sha256(f"{document_id}\x1f{index}\x1f{text}".encode()).hexdigest()[:24]
 
@@ -130,13 +134,18 @@ class Chunker:
     # -- public --------------------------------------------------------------
     def chunk(self, document_id: str, title: str, blocks: list[Block]) -> list[Chunk]:
         pieces: list[tuple[_Group, str, str, int | None, int | None]] = []
+        kept: set[tuple[str, ...]] = set()
         for group in _groups(blocks):
-            prefix = make_prefix(title, group.section_path)
+            prefix = self._prefix(title, group.section_path)
+            shortened = prefix != make_prefix(title, group.section_path)
+            if shortened and group.section_path not in kept:  # no heading text is lost
+                kept.add(group.section_path)
+                group.blocks.insert(0, Block("\n".join(group.section_path)))
             for kind, body, l0, l1 in self._pack_group(group, prefix):
                 pieces.append((group, kind, body, l0, l1))
         chunks: list[Chunk] = []
         for index, (group, kind, body, l0, l1) in enumerate(pieces):
-            prefix = make_prefix(title, group.section_path)
+            prefix = self._prefix(title, group.section_path)
             embed_text = prefix + body
             chunks.append(
                 Chunk(
@@ -156,6 +165,15 @@ class Chunker:
         return chunks
 
     # -- internals -------------------------------------------------------------
+    def _prefix(self, title: str, section_path: tuple[str, ...]) -> str:
+        """The title and section path; when they leave too little room for text (a paragraph
+        styled as a heading), only the start of the title and of the last heading (D-082)."""
+        prefix = make_prefix(title, section_path)
+        if self._budget(prefix, self.target) >= min(MIN_BODY_TOKENS, self.target // 2):
+            return prefix
+        last = tuple(h[:SHORT_HEADING_CHARS].strip() for h in section_path[-1:])
+        return make_prefix(title[:SHORT_HEADING_CHARS].strip(), last)
+
     def _budget(self, prefix: str, limit: int) -> int:
         return limit - self.tok.count(prefix)  # count() includes [CLS]/[SEP] once
 
@@ -209,12 +227,15 @@ class Chunker:
         # a single "word" longer than the limit (e.g. a long hash): cut by characters
         final: list[str] = []
         for piece in out:
-            while not self._fits(prefix, piece, self.max):
-                cut = max(1, len(piece) // 2)
-                final.append(piece[:cut])
-                piece = piece[cut:]
-            final.append(piece)
+            final.extend(self._cut(piece, prefix))
         return final
+
+    def _cut(self, piece: str, prefix: str) -> list[str]:
+        """Halves until every part fits, so nothing is cut off later (D-082)."""
+        if len(piece) < 2 or self._fits(prefix, piece, self.max):
+            return [piece]
+        half = len(piece) // 2
+        return [*self._cut(piece[:half], prefix), *self._cut(piece[half:], prefix)]
 
     def _pack_text(self, units: list[tuple[str, int | None, int | None]], prefix: str):
         def join(us):
@@ -235,6 +256,8 @@ class Chunker:
         current: list[tuple[str, int | None, int | None]] = []
         carry = ""  # overlap text from the previous chunk
         for unit in units:
+            if carry and not current and not self._fits(prefix, f"{carry} {unit[0]}", self.max):
+                carry = ""  # the overlap is optional, the unit's own text is not (D-082)
             candidate = current + [unit]
             body = (carry + " " + join(candidate)).strip() if carry else join(candidate)
             if current and not self._fits(prefix, body, self.target) and join(current):
@@ -269,13 +292,18 @@ class Chunker:
             return [table]
         rows = table.split("\n")
         header = rows[:2] if len(rows) > 1 and set(rows[1]) <= set("|-: ") else rows[:1]
+        lead = "\n".join(header) + "\n"
+        if self._budget(prefix + lead, self.target) < min(MIN_BODY_TOKENS, self.target // 2):
+            header, lead = [], ""  # too long to repeat: its rows are split like any other
         out, current = [], list(header)
-        for row in rows[len(header) :]:
-            candidate = "\n".join([*current, row])
-            if len(current) > len(header) and not self._fits(prefix, candidate, self.target):
-                out.append("\n".join(current))
-                current = [*header, row]
-            else:
-                current.append(row)
+        for whole in rows[len(header) :]:
+            fits = self._fits(prefix, lead + whole, self.max)
+            for row in [whole] if fits else self._hard_split(whole, prefix + lead):
+                candidate = "\n".join([*current, row])
+                if len(current) > len(header) and not self._fits(prefix, candidate, self.target):
+                    out.append("\n".join(current))
+                    current = [*header, row]
+                else:
+                    current.append(row)
         out.append("\n".join(current))
         return [self._enforce_max(prefix, piece) for piece in out]

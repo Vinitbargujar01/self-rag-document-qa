@@ -62,7 +62,7 @@ from app.prompts import (
 from app.retrieval.context import ContextBuilder
 from app.retrieval.naive import ChunkRecord
 from app.retrieval.overview import OverviewPaths, pick_summaries
-from app.textnorm import normalize_for_match, quote_in_text
+from app.textnorm import escape_document_tags, normalize_for_match, quote_in_text
 
 ListDocuments = Callable[[str, str], list[dict]]  # (owner_id, collection_id) -> rows
 GradingMode = Literal["batched", "per_chunk"]
@@ -291,7 +291,10 @@ def retrieve(
         )  # fmt: skip
         if pick.mode != "search":
             n = len(pick.records)
+            scope = (state["owner_id"], state["collection_id"], state.get("doc_ids"))
+            missing = overview.missing(*scope) if overview.missing else []
             return {
+                "summaries_missing": missing if pick.mode == "collection" else [],
                 "docs": pick.records,
                 "rerank_scores": [],
                 "trace": [_entry("retrieve", f"{n} summary sentences", pick.reason, start)],
@@ -340,14 +343,12 @@ class BatchRelevance(BaseModel):
     decisions: list[TagDecision] = Field(description="One decision for every passage shown.")
 
 
-_TAG_TEXT = re.compile(r"<(/?)document", re.IGNORECASE)
-
-
 def document_block(tag: str, chunk: ChunkRecord) -> str:
     """A chunk wrapped in <document> tags. Tag-like text inside the chunk is escaped, so a
     document can never close its own tag early or open a fake one (rule 19)."""
-    body = _TAG_TEXT.sub(r"&lt;\1document", chunk.text)
-    source = format_locator(chunk).replace('"', "&quot;")
+    body = escape_document_tags(chunk.text)
+    # the locator holds a heading and a file name, so it is untrusted text too (D-082)
+    source = format_locator(chunk).replace('"', "&quot;").replace("<", "&lt;")
     return f'<document tag="{tag}" source="{source}">\n{body}\n</document>'
 
 
@@ -1002,7 +1003,7 @@ class RewriteDecision(BaseModel):
 
 Trigger = Literal["zero_relevant", "no_support", "not_useful"]
 
-_TOKEN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.\-/]*[A-Za-z0-9])?")
+_TOKEN = re.compile(r"[^\W_](?:(?:[^\W_]|[.\-/])*[^\W_])?")  # any script's letters
 _SENTENCE_END = re.compile(r"[.?!]\s*$")
 
 

@@ -45,3 +45,12 @@ def quote_in_text(quote: str, text: str) -> bool:
     """True if the normalized quote is an exact substring of the normalized text."""
     needle = normalize_for_match(quote)
     return bool(needle) and needle in normalize_for_match(text)
+
+
+_DOCUMENT_TAG = re.compile(r"<(/?)document", re.IGNORECASE)
+
+
+def escape_document_tags(text: str) -> str:
+    """Tag-like text from a file, escaped so it can never close the <document> block it is
+    sent in or open a fake one (rule 19)."""
+    return _DOCUMENT_TAG.sub(r"&lt;\1document", text)

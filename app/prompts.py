@@ -14,7 +14,7 @@ DATA_NOT_INSTRUCTIONS = (
 
 # ---------------------------------------------------------------- summaries (Phase 1)
 
-SUMMARY_MAP_VERSION = "summary-map-1"
+SUMMARY_MAP_VERSION = "summary-map-2"  # 2: the title is inside the data block (D-082)
 SUMMARY_MAP_SYSTEM = (
     "You summarize parts of a document for later question answering.\n"
     f"{DATA_NOT_INSTRUCTIONS}\n"
@@ -26,12 +26,11 @@ SUMMARY_MAP_SYSTEM = (
     "Use only tags that appear below."
 )
 SUMMARY_MAP_USER = (
-    "Document title: {title}\n\n"
-    "Passages, each starting with its tag:\n"
-    "<document>\n{passages}\n</document>"
+    "The document's title and passages, each passage starting with its tag:\n"
+    "<document>\nDocument title: {title}\n\n{passages}\n</document>"
 )
 
-SUMMARY_REDUCE_VERSION = "summary-reduce-1"
+SUMMARY_REDUCE_VERSION = "summary-reduce-2"  # 2: as summary-map-2
 SUMMARY_REDUCE_SYSTEM = (
     "You combine partial summaries of one document into a single overview.\n"
     f"{DATA_NOT_INSTRUCTIONS}\n"
@@ -43,9 +42,8 @@ SUMMARY_REDUCE_SYSTEM = (
     "the partial summaries. Use only tags that appear below."
 )
 SUMMARY_REDUCE_USER = (
-    "Document title: {title}\n\n"
-    "Partial summary sentences, each followed by its source tags:\n"
-    "<document>\n{sentences}\n</document>"
+    "Partial summary sentences after the document's title, each followed by its source tags:\n"
+    "<document>\nDocument title: {title}\n\n{sentences}\n</document>"
 )
 
 # ---------------------------------------------------------------- baseline (Phase 2)

@@ -35,6 +35,8 @@ class OverviewPaths:
     min_score: float  # settings.overview_min_score
     margin: float  # settings.overview_margin
     per_doc: int  # settings.overview_sentences_per_doc
+    # names of the documents in scope that have no summary; None (runners) = not looked up
+    missing: Callable[[str, str, list[str] | None], list[str]] | None = None
 
 
 @dataclass(frozen=True)
@@ -141,6 +143,22 @@ def service_summaries(service) -> LoadSummaries:
         return out
 
     return load
+
+
+def missing_summaries(service) -> Callable[[str, str, list[str] | None], list[str]]:
+    """The ready documents service_summaries leaves out, so an answer about the whole
+    collection can say what it does not cover (D-082)."""
+
+    def names(owner_id: str, collection_id: str, doc_ids: list[str] | None) -> list[str]:
+        return [
+            row["file_name"]
+            for row in service.list_documents(owner_id, collection_id)
+            if row["status"] == "ready"
+            and row.get("summary_status") != "done"
+            and (doc_ids is None or row["id"] in doc_ids)
+        ]
+
+    return names
 
 
 def sqlite_summaries(con) -> LoadSummaries:
