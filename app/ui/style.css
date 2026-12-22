@@ -13,8 +13,8 @@
 }
 
 /* page */
-.block-container { max-width: 1180px; padding-top: 2.2rem; }
-h1 { font-weight: 800; letter-spacing: -0.025em; color: var(--sr-text); }
+.block-container { max-width: 1080px; padding-top: 3.2rem; } /* clears the top bar */
+h1 { font-size: 1.75rem !important; padding: 0 !important; font-weight: 800; letter-spacing: -0.025em; color: var(--sr-text); }
 /* slate to indigo, both ends at least 4.5:1 on white; solid colour where clipping is unsupported */
 @supports (-webkit-background-clip: text) or (background-clip: text) {
   h1 {
@@ -25,6 +25,10 @@ h1 { font-weight: 800; letter-spacing: -0.025em; color: var(--sr-text); }
 }
 
 /* sidebar */
+[data-testid="stSidebarHeader"] { padding: 1rem 1rem .5rem 0; height: auto; }
+[data-testid="stSidebarLogo"], [data-testid="stHeaderLogo"] {
+  height: 48px; max-height: 48px; width: auto; max-width: none; margin: 0;
+}
 section[data-testid="stSidebar"] { border-right: 1px solid var(--sr-border); }
 section[data-testid="stSidebar"] h2, section[data-testid="stSidebar"] h3 {
   font-size: 0.78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--sr-muted);
@@ -55,8 +59,13 @@ button[kind="primary"], button[data-testid="stBaseButton-primary"] {
   box-shadow: 0 2px 8px rgba(79, 70, 229, .25);
 }
 
-/* tabs */
-button[data-baseweb="tab"] { font-weight: 600; }
+/* chat icons: indigo (not Streamlit's red and orange) */
+div[data-testid="stChatMessageAvatarCustom"] {
+  background: #EEF2FF; color: var(--sr-primary); border: 1px solid var(--sr-border);
+}
+div[data-testid="stChatMessageAvatarCustom"] * { color: var(--sr-primary); }
+/* the pinned question box is as wide as the answers above it */
+div[data-testid="stBottomBlockContainer"] { max-width: 1080px; margin: 0 auto; }
 
 /* keyboard focus is always visible */
 :focus-visible { outline: 2px solid var(--sr-primary) !important; outline-offset: 2px; }

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="178" height="48" viewBox="0 0 178 48">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6366F1"/><stop offset=".55" stop-color="#7C3AED"/><stop offset="1" stop-color="#DB2777"/>
+    </linearGradient>
+  </defs>
+  <rect width="48" height="48" rx="13" fill="url(#g)"/>
+  <path d="M21 9 Q23.2 21.8 36 24 Q23.2 26.2 21 39 Q18.8 26.2 6 24 Q18.8 21.8 21 9Z" fill="#FFFFFF"/>
+  <path d="M36 7 Q37 13 43 14 Q37 15 36 21 Q35 15 29 14 Q35 13 36 7Z" fill="#FDE68A"/>
+  <path d="M36.5 30 Q37.3 34.7 42 35.5 Q37.3 36.3 36.5 41 Q35.7 36.3 31 35.5 Q35.7 34.7 36.5 30Z" fill="#C7D2FE"/>
+  <text x="60" y="33" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="26" font-weight="800" letter-spacing="-.5" fill="#312E81">Self-RAG</text>
+</svg>
