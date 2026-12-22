@@ -37,7 +37,7 @@ from app.storage.chats import ChatStore, Turn
 from app.ui.client import ApiError
 from tests.api_helpers import KEY_A, build_client
 from tests.conftest import FakeClock, make_service
-from tests.unit.test_ui_app import FakeClient, run, run_docs, texts
+from tests.unit.test_ui_app import FakeClient, QuickCheckClient, run, run_docs, texts
 
 
 @pytest.fixture
@@ -459,3 +459,29 @@ def access_line(path: str) -> str:
         assert log_filter.filter(record)
     form = '%(client_addr)s - "%(request_line)s" %(status_code)s'
     return AccessFormatter(form, use_colors=False).format(record)
+
+
+# ------------------------------------------------------------------ one press, one run (live check)
+
+
+@pytest.mark.parametrize("name", ["quick_check", "summarize"])
+def test_a_button_that_spends_requests_cannot_be_pressed_again_while_it_runs(name) -> None:
+    """Found in the owner's live check: a second press cut off the first run's page, so its
+    result was lost after its requests were spent."""
+    import streamlit as st
+
+    status = "done" if name == "quick_check" else "skipped"
+    client = QuickCheckClient(summary_status=status)
+    key = f"{name.replace('_', '')}_d1"
+    at = run_docs(client)
+    real = getattr(client, name)
+    setattr(client, name, lambda doc_id: st.stop())  # the page as it is during the run
+    at.button(key=key).click().run()
+    assert not at.exception and key not in [b.key for b in at.button]
+    assert "until it is done" in texts(at)
+
+    at = run_docs(client)
+    setattr(client, name, real)
+    at.button(key=key).click().run()
+    assert not at.exception and key in [b.key for b in at.button]  # back afterwards
+    assert "until it is done" not in texts(at)

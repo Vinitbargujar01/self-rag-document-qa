@@ -321,6 +321,13 @@ def upload_files(client, cid: str, files) -> tuple[list[tuple[str, str]], int]:
     return notes, ok
 
 
+def running_note(slot, what: str) -> None:
+    """Takes a pressed button's place while its requests run. A second press would restart the
+    page: the first result would be lost after its requests were spent (D-082)."""
+    slot.info(f"{what} Don't click anything else on this page until it is done, "
+              "or the result is lost.", icon=":material/hourglass_top:")  # fmt: skip
+
+
 def documents_view(client, collection: dict, docs: list[dict], has_key: bool) -> None:
     cid = collection["id"]
     stats_row(docs)
@@ -357,11 +364,13 @@ def documents_view(client, collection: dict, docs: list[dict], has_key: bool) ->
                 st.markdown(plain(line))
             if doc["status"] == "ready" and doc.get("summary_status") != "done":
                 most = client.summary_estimate(doc["id"])["max_requests"]
-                if st.button(
+                slot = st.empty()
+                if slot.button(
                     f"Summarize (at most {most} requests)", key=f"summarize_{doc['id']}",
                     disabled=not has_key,
                     help=None if has_key else "Add an API key first.",
                 ):  # fmt: skip
+                    running_note(slot, "Making the summary.")
                     try:
                         with st.spinner("Summarizing..."):
                             done = client.summarize(doc["id"])["summary_status"]
@@ -373,9 +382,10 @@ def documents_view(client, collection: dict, docs: list[dict], has_key: bool) ->
                             note = (f"{name}: the summary was not made ({plain(why)}). "
                                     "Press Summarize again to retry.")  # fmt: skip
                             st.session_state["upload_notes"] = [("error", note)]
-                        st.rerun()
                     except ApiError as err:
-                        st.error(hint(err))
+                        note = f"{plain(doc['file_name'])}: {hint(err)}"
+                        st.session_state["upload_notes"] = [("error", note)]
+                    st.rerun()  # shows the result and brings the button back
             quick_check_panel(client, doc, has_key)
             confirm = st.checkbox("Yes, delete this document", key=f"confirm_{doc['id']}")
             if st.button("Delete", key=f"delete_{doc['id']}"):
@@ -408,17 +418,23 @@ def quick_check_panel(client, doc: dict, has_key: bool) -> None:
         st.caption("Quick check needs a summary. Make the summary first.")
         return
     est = client.quick_check_estimate(doc["id"])
-    rows_key = f"qc_rows_{doc['id']}"
-    if st.button(
+    rows_key, error_key = f"qc_rows_{doc['id']}", f"qc_error_{doc['id']}"
+    slot = st.empty()
+    if slot.button(
         f"Quick check (at most {est['max_requests']} requests, about {est['typical_requests']})",
         key=f"quickcheck_{doc['id']}", disabled=not has_key,
         help=None if has_key else "Add an API key first.",
     ):  # fmt: skip
+        running_note(slot, "Running the quick check. This can take a few minutes.")
+        st.session_state.pop(rows_key, None)  # never an older result next to a new error
         try:
             with st.spinner("Writing test questions and answering them..."):
                 st.session_state[rows_key] = client.quick_check(doc["id"])["rows"]
         except ApiError as err:
-            st.error(hint(err))
+            st.session_state[error_key] = hint(err)
+        st.rerun()  # shows the result and brings the button back
+    if error := st.session_state.pop(error_key, None):
+        st.error(error)
     rows = st.session_state.get(rows_key)
     if rows is not None and not rows:
         st.info("No test questions could be written for this document.")
