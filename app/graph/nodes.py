@@ -26,21 +26,12 @@ from app.prompts import (
     CONDENSE_SYSTEM,
     CONDENSE_USER,
     CONDENSE_VERSION,
-    GENERATE_SYSTEM,
-    GENERATE_SYSTEM_V2,
+    GENERATE_PROMPTS,
     GENERATE_USER,
-    GENERATE_V2_VERSION,
-    GENERATE_VERSION,
-    ISREL_BATCH_SYSTEM,
-    ISREL_BATCH_SYSTEM_V2,
+    ISREL_BATCH_PROMPTS,
     ISREL_BATCH_USER,
-    ISREL_BATCH_V2_VERSION,
-    ISREL_BATCH_VERSION,
-    ISREL_CHUNK_SYSTEM,
-    ISREL_CHUNK_SYSTEM_V2,
+    ISREL_CHUNK_PROMPTS,
     ISREL_CHUNK_USER,
-    ISREL_CHUNK_V2_VERSION,
-    ISREL_CHUNK_VERSION,
     ISSUP_SYSTEM,
     ISSUP_SYSTEM_V2,
     ISSUP_USER,
@@ -203,12 +194,17 @@ def analyze_query(
 # ------------------------------------------------------------------------ chat_answer
 
 SOURCE_NOTE = "(Source: the collection's document list in the app database.)"
+_THANKS = re.compile(r"\s*(many )?(thanks|thank you|thx)\b[^?]*", re.IGNORECASE)
+WELCOME = "You're welcome. Ask another question about your documents whenever you like."
 
 
 def chat_answer(state: GraphState, *, list_documents: ListDocuments) -> dict:
     """Greetings and questions about the app or the collection, answered from the database,
     never from model knowledge (SPEC.md:30; D-007: the answer names its source)."""
     start = time.perf_counter()
+    if _THANKS.fullmatch(asked(state)):  # not the document list again (D-083)
+        entry = _entry("chat_answer", "answered", "a thank-you", start)
+        return {"answer": WELCOME, "citations": [], "trace": [entry]}
     docs = list_documents(state["owner_id"], state["collection_id"])
     selected = state.get("doc_ids")
     if selected is not None:
@@ -356,13 +352,12 @@ def _tags(n: int) -> list[str]:
     return [f"C{i}" for i in range(1, n + 1)]
 
 
-IsrelPrompt = Literal[1, 2]  # v1 as 4.2 ran it; v2 adds the premise rule (D-060)
+# v1 as 4.2 ran it; v2 adds the premise rule (D-060); v3 extends it (D-083)
+IsrelPrompt = Literal[1, 2, 3]
 
 
 def isrel_version(mode: str, prompt: IsrelPrompt = 1) -> str:
-    if mode == "batched":
-        return ISREL_BATCH_V2_VERSION if prompt == 2 else ISREL_BATCH_VERSION
-    return ISREL_CHUNK_V2_VERSION if prompt == 2 else ISREL_CHUNK_VERSION
+    return (ISREL_BATCH_PROMPTS if mode == "batched" else ISREL_CHUNK_PROMPTS)[prompt][1]
 
 
 def isrel_batch_messages(
@@ -372,14 +367,12 @@ def isrel_batch_messages(
         document_block(t, c) for t, c in zip(_tags(len(chunks)), chunks, strict=True)
     )
     human = ISREL_BATCH_USER.format(question=question, passages=passages)
-    system = ISREL_BATCH_SYSTEM_V2 if prompt == 2 else ISREL_BATCH_SYSTEM
-    return [("system", system), ("human", human)]
+    return [("system", ISREL_BATCH_PROMPTS[prompt][0]), ("human", human)]
 
 
 def isrel_chunk_messages(question: str, chunk: ChunkRecord, prompt: IsrelPrompt = 1) -> Messages:
     human = ISREL_CHUNK_USER.format(question=question, passage=document_block("C1", chunk))
-    system = ISREL_CHUNK_SYSTEM_V2 if prompt == 2 else ISREL_CHUNK_SYSTEM
-    return [("system", system), ("human", human)]
+    return [("system", ISREL_CHUNK_PROMPTS[prompt][0]), ("human", human)]
 
 
 @dataclass
@@ -549,7 +542,8 @@ class DraftStatement:
     sources: list[ResolvedSource]
 
 
-GeneratePrompt = Literal[1, 2]  # v1 as 4.3 to 4.8 ran it; v2 corrects premises (D-062)
+# v1 as 4.3 to 4.8 ran it; v2 corrects premises (D-062); v3 calculates and compares (D-083)
+GeneratePrompt = Literal[1, 2, 3]
 
 
 def generate_messages(
@@ -559,7 +553,7 @@ def generate_messages(
         document_block(t, c) for t, c in zip(_tags(len(chunks)), chunks, strict=True)
     )
     human = GENERATE_USER.format(question=question, passages=passages)
-    return [("system", GENERATE_SYSTEM_V2 if prompt == 2 else GENERATE_SYSTEM), ("human", human)]
+    return [("system", GENERATE_PROMPTS[prompt][0]), ("human", human)]
 
 
 def resolve_statements(
@@ -612,7 +606,7 @@ def render_answer(
     for s in statements:
         locators = list(dict.fromkeys(src.locator for src in s.sources if src.locator))
         lines.append(" ".join([s.text, *locators]))
-    missing = [n for n in not_covered if not _restates(n, question)]
+    missing = [n.strip().rstrip(".") for n in not_covered if not _restates(n, question)]
     if missing:
         lines.append(f"The documents do not cover: {'; '.join(missing)}.")
     return "\n".join(lines) or None
@@ -643,7 +637,7 @@ def generate_from_context(state: GraphState, *, llm: LLMClient, prompt: Generate
         "generator",
         GeneratedAnswer,
         generate_messages(asked(state), relevant, prompt),
-        GENERATE_V2_VERSION if prompt == 2 else GENERATE_VERSION,
+        GENERATE_PROMPTS[prompt][1],
         label="generate_from_context",
     )
     statements, unknown = resolve_statements(out, relevant)

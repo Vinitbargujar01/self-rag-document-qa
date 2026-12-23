@@ -11,12 +11,14 @@ from __future__ import annotations
 import os
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ENV_PREFIX = "SELFRAG_"
+# Environment values are text, and a numbered choice accepts only numbers (D-083).
+_FROM_TEXT = BeforeValidator(lambda v: int(v) if isinstance(v, str) and v.isdigit() else v)
 
 
 class Settings(BaseModel):
@@ -142,9 +144,14 @@ class Settings(BaseModel):
     recursion_limit: int = 50  # safety net only
     web_search_enabled: bool = False
 
-    generate_prompt: Literal[1, 2] = 1  # generate-2 kept but not adopted: D-062 rule failed (T04)
-    issup_prompt: Literal[1, 2] = 1  # issup-2 accepts premise corrections; adopted by D-063 rule
-    isrel_prompt: Literal[1, 2] = 2  # IsREL v2 adds the premise rule (D-060); 1 if the gate fails
+    # generate-2 kept but not adopted: D-062 rule failed (T04); generate-3 adopted (D-083)
+    generate_prompt: Annotated[Literal[1, 2, 3], _FROM_TEXT] = 3
+    issup_prompt: Annotated[Literal[1, 2], _FROM_TEXT] = (
+        1  # issup-2 accepts premise corrections; adopted by D-063 rule
+    )
+    isrel_prompt: Annotated[Literal[1, 2, 3], _FROM_TEXT] = (
+        2  # IsREL v2 adds the premise rule (D-060); 1 if the gate fails
+    )
 
     # --- chat history and condensing (Phase 5, D-064) ---
     chat_history_turns: int = Field(default=3, gt=0)  # exchanges the condense step sees

@@ -196,6 +196,30 @@ ISREL_BATCH_SYSTEM_V2 = ISREL_BATCH_SYSTEM.replace(_ISREL_RULES, _ISREL_RULES_V2
 ISREL_CHUNK_V2_VERSION = "isrel-chunk-2"
 ISREL_CHUNK_SYSTEM_V2 = ISREL_CHUNK_SYSTEM.replace(_ISREL_RULES, _ISREL_RULES_V2)
 
+# IsREL v3 (D-083): v2 still dropped the passage that disproves the question when it did not
+# mention the assumed event itself (ST055, ST056).
+_HAPPENED_RULE = (
+    "- The question may ask why or how something happened that did not happen. A passage that "
+    "states what really happened to the same thing (another direction, date, plan, value or "
+    "outcome) is relevant, even if it never mentions the assumed event."
+)
+_ISREL_RULES_V3 = _ISREL_RULES_V2.replace(_PREMISE_RULE, f"{_PREMISE_RULE}\n{_HAPPENED_RULE}")
+ISREL_BATCH_V3_VERSION = "isrel-batch-3"
+ISREL_BATCH_SYSTEM_V3 = ISREL_BATCH_SYSTEM.replace(_ISREL_RULES, _ISREL_RULES_V3)
+ISREL_CHUNK_V3_VERSION = "isrel-chunk-3"
+ISREL_CHUNK_SYSTEM_V3 = ISREL_CHUNK_SYSTEM.replace(_ISREL_RULES, _ISREL_RULES_V3)
+# setting isrel_prompt -> (system prompt, version), per grading mode
+ISREL_BATCH_PROMPTS = {
+    1: (ISREL_BATCH_SYSTEM, ISREL_BATCH_VERSION),
+    2: (ISREL_BATCH_SYSTEM_V2, ISREL_BATCH_V2_VERSION),
+    3: (ISREL_BATCH_SYSTEM_V3, ISREL_BATCH_V3_VERSION),
+}
+ISREL_CHUNK_PROMPTS = {
+    1: (ISREL_CHUNK_SYSTEM, ISREL_CHUNK_VERSION),
+    2: (ISREL_CHUNK_SYSTEM_V2, ISREL_CHUNK_V2_VERSION),
+    3: (ISREL_CHUNK_SYSTEM_V3, ISREL_CHUNK_V3_VERSION),
+}
+
 # ------------------------------------------------------------------ judge-2 (Phase 4.2)
 # judge-1 (above) stays for the Phase 2 baseline. judge-2 is told the question type, so a
 # trap's premise is always judged (phase-2.md code review, item 1; D-052).
@@ -300,6 +324,27 @@ GENERATE_SYSTEM_V2 = GENERATE_SYSTEM.replace(
     "including anything the question assumes that the passages never mention and no "
     "passage contradicts.",
 )
+
+# generate-3 (D-083): v1 plus two rules. The stress test found both values given but not the
+# difference asked for (ST028, ST030), and a comparison that said a term changed without its new
+# value (ST081).
+GENERATE_V3_VERSION = "generate-3"
+GENERATE_SYSTEM_V3 = GENERATE_SYSTEM.replace(
+    "- If passages disagree,",
+    "- If the question asks for a result that follows from values in the passages (a "
+    "difference, a total, a share, a count, an end date), calculate it. State the result and "
+    "the values it comes from in one statement, and list as its sources the passages that hold "
+    "those values. Such a result is covered: never list it in not_covered.\n"
+    "- If the question compares things, give the value of every compared point for each side, "
+    "not only that it differs or changed.\n"
+    "- If passages disagree,",
+)
+# setting generate_prompt -> (system prompt, version)
+GENERATE_PROMPTS = {
+    1: (GENERATE_SYSTEM, GENERATE_VERSION),
+    2: (GENERATE_SYSTEM_V2, GENERATE_V2_VERSION),
+    3: (GENERATE_SYSTEM_V3, GENERATE_V3_VERSION),
+}
 
 # ----------------------------------------------------------------- is_sup (Phase 4.4)
 # IsSUP: strict, claim-level support (rule 15), after the code check (rule 17). Each

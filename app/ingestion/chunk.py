@@ -8,7 +8,7 @@ Rules:
   tokens). `chunk_max_tokens` is a hard limit that is always enforced.
 - Consecutive text chunks overlap by `chunk_overlap_ratio` of the target (token-based,
   snapped to a word boundary). Tables are not overlapped; a table that is too large is split
-  by rows with its header repeated.
+  by rows with its header repeated, and a row that is too large with its first cell repeated.
 - Chunk ids are stable: sha256(document id, chunk index, text).
 """
 
@@ -83,6 +83,7 @@ def make_prefix(title: str, section_path: tuple[str, ...]) -> str:
 
 MIN_BODY_TOKENS = 100  # less room than this for text beside the prefix: shorten the prefix
 SHORT_HEADING_CHARS = 120
+ROW_NAME_CHARS = 60  # a longer first cell is text, not the row's name
 
 
 def chunk_id(document_id: str, index: int, text: str) -> str:
@@ -287,6 +288,17 @@ class Chunker:
             body = body[: int(len(body) * 0.9)].rsplit(" ", 1)[0]
         return body
 
+    def _split_row(self, row: str, prefix: str) -> list[str]:
+        """A row too long for one chunk: every later part starts with the row's first cell,
+        so it still says which row it belongs to (D-083)."""
+        name = row.strip().strip("|").split(" | ")[0].strip()
+        label = f"| {name} (continued) | "
+        room = self._budget(prefix + label, self.target)
+        if not name or len(name) > ROW_NAME_CHARS or room < min(MIN_BODY_TOKENS, self.target // 2):
+            return self._hard_split(row, prefix)
+        first, *rest = self._hard_split(row, prefix + label)
+        return [first, *(label + part for part in rest)]
+
     def _split_table(self, table: str, prefix: str) -> list[str]:
         if self._fits(prefix, table, self.target):
             return [table]
@@ -298,7 +310,7 @@ class Chunker:
         out, current = [], list(header)
         for whole in rows[len(header) :]:
             fits = self._fits(prefix, lead + whole, self.max)
-            for row in [whole] if fits else self._hard_split(whole, prefix + lead):
+            for row in [whole] if fits else self._split_row(whole, prefix + lead):
                 candidate = "\n".join([*current, row])
                 if len(current) > len(header) and not self._fits(prefix, candidate, self.target):
                     out.append("\n".join(current))
