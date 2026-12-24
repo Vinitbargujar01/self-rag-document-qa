@@ -140,3 +140,61 @@ def test_a_thank_you_gets_a_short_reply(message, thanked) -> None:
     out = chat_answer(state, list_documents=lambda o, c: docs)
     assert ("a.pdf" not in out["answer"]) is thanked
     assert ("welcome" in out["answer"]) is thanked
+
+
+# ---------- benchmark on generate-3 (P06): "the passages do not mention X" is never verified
+
+
+P06 = (
+    "Velmora Dynamics was founded in Port Senna, but the passages do not mention electricity "
+    "issues specifically at the Port Senna plant, only mentioning a power outage at their main "
+    "plant."
+)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        P06,
+        "The passages do not state the exact difference in rent.",
+        "The document doesn't say who approved the budget.",
+        "The documents contain no information about the outage.",
+    ],
+)
+def test_a_claim_that_something_is_missing_is_not_a_fact(text):
+    from app.graph.nodes import claims_absence
+
+    assert claims_absence(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The question assumes the plant closed, but the passages do not state that it closed; "
+        "instead, they state that it opened in March 2025.",
+        "The passages do not state 30 days, but instead specify 90 days.",
+        "The passages do not state that it is replaced every 30 days; they say every 90 days.",
+        "The passages contradict the assumption that the filter is replaced every 30 days.",
+        "Velmora paid no dividend for 2025.",
+        "The clinic committee did not approve a third Halcyon-7.",
+        "The maintenance log does not agree with the annual report.",
+        "The plant headcount in the maintenance log does not match the annual report.",
+        "The manual states that the unit does not include a filter.",
+    ],
+)
+def test_corrections_and_negative_facts_still_count(text):
+    from app.graph.nodes import claims_absence
+
+    assert not claims_absence(text)
+
+
+def test_an_absence_claim_is_not_sent_to_the_model_or_verified():
+    from app.graph.nodes import DraftStatement, ResolvedSource, support_check
+    from tests.unit.test_baseline_pinned import CHUNKS
+
+    chunk = CHUNKS[2]
+    source = ResolvedSource("C1", chunk.chunk_id, "pump replaced", None)
+    result = support_check("q", [DraftStatement(text=P06, sources=[source])], [chunk], llm=None)
+    assert result.issup == "no_support"
+    assert result.verified == []
+    assert "missing" in result.unsupported_claims[0]

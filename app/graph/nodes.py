@@ -752,12 +752,38 @@ def _statement_tag(raw: str) -> str:
 
 
 CODE_FAILURE = " (no cited quote was found in its passage)"
+ABSENCE_FAILURE = (
+    " (says something is missing, which its passages can't prove: leave it out and name that"
+    " part in not_covered)"
+)
+
+# "the passages do not mention X" (D-083, P06): IsSUP sees only the cited passages, so it can't
+# know that X is missing. A correction ("...; they state Y") rests on Y and stays.
+_ABSENCE = re.compile(
+    r"\b(?:passages?|documents?|sources?|context)\s+(?:"
+    r"(?:do(?:es)? not|don['\u2019]t|doesn['\u2019]t|never)\s+(?:\w+\s+)?"
+    r"(?:mention|state|say|specify|contain|provide|include|describe|cover|give|explain|indicate"
+    r"|report|list)"
+    r"|(?:contains?|gives?|provides?|includes?)\s+no)\b",
+    re.IGNORECASE,
+)
+_CORRECTION = re.compile(r"\binstead\b|\bcontradict|\bthey (?:say|state|specify)\b", re.IGNORECASE)
+
+
+def claims_absence(text: str) -> bool:
+    return bool(_ABSENCE.search(text)) and not _CORRECTION.search(text)
 
 
 def _passing(statements, chunks) -> tuple[list[str], list[tuple[str, DraftStatement]]]:
     checked = code_check(statements, chunks)
-    failed = [s.text + CODE_FAILURE for s, c in zip(statements, checked, strict=True) if c is None]
-    passing = [c for c in checked if c is not None]
+    failed, passing = [], []
+    for s, c in zip(statements, checked, strict=True):
+        if c is None:
+            failed.append(s.text + CODE_FAILURE)
+        elif claims_absence(s.text):
+            failed.append(s.text + ABSENCE_FAILURE)
+        else:
+            passing.append(c)
     return failed, [(f"S{i}", s) for i, s in enumerate(passing, 1)]
 
 
