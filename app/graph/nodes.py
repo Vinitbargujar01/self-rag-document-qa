@@ -26,21 +26,12 @@ from app.prompts import (
     CONDENSE_SYSTEM,
     CONDENSE_USER,
     CONDENSE_VERSION,
-    GENERATE_SYSTEM,
-    GENERATE_SYSTEM_V2,
+    GENERATE_PROMPTS,
     GENERATE_USER,
-    GENERATE_V2_VERSION,
-    GENERATE_VERSION,
-    ISREL_BATCH_SYSTEM,
-    ISREL_BATCH_SYSTEM_V2,
+    ISREL_BATCH_PROMPTS,
     ISREL_BATCH_USER,
-    ISREL_BATCH_V2_VERSION,
-    ISREL_BATCH_VERSION,
-    ISREL_CHUNK_SYSTEM,
-    ISREL_CHUNK_SYSTEM_V2,
+    ISREL_CHUNK_PROMPTS,
     ISREL_CHUNK_USER,
-    ISREL_CHUNK_V2_VERSION,
-    ISREL_CHUNK_VERSION,
     ISSUP_SYSTEM,
     ISSUP_SYSTEM_V2,
     ISSUP_USER,
@@ -62,7 +53,7 @@ from app.prompts import (
 from app.retrieval.context import ContextBuilder
 from app.retrieval.naive import ChunkRecord
 from app.retrieval.overview import OverviewPaths, pick_summaries
-from app.textnorm import normalize_for_match, quote_in_text
+from app.textnorm import escape_document_tags, normalize_for_match, quote_in_text
 
 ListDocuments = Callable[[str, str], list[dict]]  # (owner_id, collection_id) -> rows
 GradingMode = Literal["batched", "per_chunk"]
@@ -203,12 +194,17 @@ def analyze_query(
 # ------------------------------------------------------------------------ chat_answer
 
 SOURCE_NOTE = "(Source: the collection's document list in the app database.)"
+_THANKS = re.compile(r"\s*(many )?(thanks|thank you|thx)\b[^?]*", re.IGNORECASE)
+WELCOME = "You're welcome. Ask another question about your documents whenever you like."
 
 
 def chat_answer(state: GraphState, *, list_documents: ListDocuments) -> dict:
     """Greetings and questions about the app or the collection, answered from the database,
     never from model knowledge (SPEC.md:30; D-007: the answer names its source)."""
     start = time.perf_counter()
+    if _THANKS.fullmatch(asked(state)):  # not the document list again (D-083)
+        entry = _entry("chat_answer", "answered", "a thank-you", start)
+        return {"answer": WELCOME, "citations": [], "trace": [entry]}
     docs = list_documents(state["owner_id"], state["collection_id"])
     selected = state.get("doc_ids")
     if selected is not None:
@@ -291,7 +287,10 @@ def retrieve(
         )  # fmt: skip
         if pick.mode != "search":
             n = len(pick.records)
+            scope = (state["owner_id"], state["collection_id"], state.get("doc_ids"))
+            missing = overview.missing(*scope) if overview.missing else []
             return {
+                "summaries_missing": missing if pick.mode == "collection" else [],
                 "docs": pick.records,
                 "rerank_scores": [],
                 "trace": [_entry("retrieve", f"{n} summary sentences", pick.reason, start)],
@@ -340,14 +339,12 @@ class BatchRelevance(BaseModel):
     decisions: list[TagDecision] = Field(description="One decision for every passage shown.")
 
 
-_TAG_TEXT = re.compile(r"<(/?)document", re.IGNORECASE)
-
-
 def document_block(tag: str, chunk: ChunkRecord) -> str:
     """A chunk wrapped in <document> tags. Tag-like text inside the chunk is escaped, so a
     document can never close its own tag early or open a fake one (rule 19)."""
-    body = _TAG_TEXT.sub(r"&lt;\1document", chunk.text)
-    source = format_locator(chunk).replace('"', "&quot;")
+    body = escape_document_tags(chunk.text)
+    # the locator holds a heading and a file name, so it is untrusted text too (D-082)
+    source = format_locator(chunk).replace('"', "&quot;").replace("<", "&lt;")
     return f'<document tag="{tag}" source="{source}">\n{body}\n</document>'
 
 
@@ -355,13 +352,12 @@ def _tags(n: int) -> list[str]:
     return [f"C{i}" for i in range(1, n + 1)]
 
 
-IsrelPrompt = Literal[1, 2]  # v1 as 4.2 ran it; v2 adds the premise rule (D-060)
+# v1 as 4.2 ran it; v2 adds the premise rule (D-060); v3 extends it (D-083)
+IsrelPrompt = Literal[1, 2, 3]
 
 
 def isrel_version(mode: str, prompt: IsrelPrompt = 1) -> str:
-    if mode == "batched":
-        return ISREL_BATCH_V2_VERSION if prompt == 2 else ISREL_BATCH_VERSION
-    return ISREL_CHUNK_V2_VERSION if prompt == 2 else ISREL_CHUNK_VERSION
+    return (ISREL_BATCH_PROMPTS if mode == "batched" else ISREL_CHUNK_PROMPTS)[prompt][1]
 
 
 def isrel_batch_messages(
@@ -371,14 +367,12 @@ def isrel_batch_messages(
         document_block(t, c) for t, c in zip(_tags(len(chunks)), chunks, strict=True)
     )
     human = ISREL_BATCH_USER.format(question=question, passages=passages)
-    system = ISREL_BATCH_SYSTEM_V2 if prompt == 2 else ISREL_BATCH_SYSTEM
-    return [("system", system), ("human", human)]
+    return [("system", ISREL_BATCH_PROMPTS[prompt][0]), ("human", human)]
 
 
 def isrel_chunk_messages(question: str, chunk: ChunkRecord, prompt: IsrelPrompt = 1) -> Messages:
     human = ISREL_CHUNK_USER.format(question=question, passage=document_block("C1", chunk))
-    system = ISREL_CHUNK_SYSTEM_V2 if prompt == 2 else ISREL_CHUNK_SYSTEM
-    return [("system", system), ("human", human)]
+    return [("system", ISREL_CHUNK_PROMPTS[prompt][0]), ("human", human)]
 
 
 @dataclass
@@ -548,7 +542,8 @@ class DraftStatement:
     sources: list[ResolvedSource]
 
 
-GeneratePrompt = Literal[1, 2]  # v1 as 4.3 to 4.8 ran it; v2 corrects premises (D-062)
+# v1 as 4.3 to 4.8 ran it; v2 corrects premises (D-062); v3 calculates and compares (D-083)
+GeneratePrompt = Literal[1, 2, 3]
 
 
 def generate_messages(
@@ -558,7 +553,7 @@ def generate_messages(
         document_block(t, c) for t, c in zip(_tags(len(chunks)), chunks, strict=True)
     )
     human = GENERATE_USER.format(question=question, passages=passages)
-    return [("system", GENERATE_SYSTEM_V2 if prompt == 2 else GENERATE_SYSTEM), ("human", human)]
+    return [("system", GENERATE_PROMPTS[prompt][0]), ("human", human)]
 
 
 def resolve_statements(
@@ -611,7 +606,7 @@ def render_answer(
     for s in statements:
         locators = list(dict.fromkeys(src.locator for src in s.sources if src.locator))
         lines.append(" ".join([s.text, *locators]))
-    missing = [n for n in not_covered if not _restates(n, question)]
+    missing = [n.strip().rstrip(".") for n in not_covered if not _restates(n, question)]
     if missing:
         lines.append(f"The documents do not cover: {'; '.join(missing)}.")
     return "\n".join(lines) or None
@@ -642,7 +637,7 @@ def generate_from_context(state: GraphState, *, llm: LLMClient, prompt: Generate
         "generator",
         GeneratedAnswer,
         generate_messages(asked(state), relevant, prompt),
-        GENERATE_V2_VERSION if prompt == 2 else GENERATE_VERSION,
+        GENERATE_PROMPTS[prompt][1],
         label="generate_from_context",
     )
     statements, unknown = resolve_statements(out, relevant)
@@ -757,12 +752,38 @@ def _statement_tag(raw: str) -> str:
 
 
 CODE_FAILURE = " (no cited quote was found in its passage)"
+ABSENCE_FAILURE = (
+    " (says something is missing, which its passages can't prove: leave it out and name that"
+    " part in not_covered)"
+)
+
+# "the passages do not mention X" (D-083, P06): IsSUP sees only the cited passages, so it can't
+# know that X is missing. A correction ("...; they state Y") rests on Y and stays.
+_ABSENCE = re.compile(
+    r"\b(?:passages?|documents?|sources?|context)\s+(?:"
+    r"(?:do(?:es)? not|don['\u2019]t|doesn['\u2019]t|never)\s+(?:\w+\s+)?"
+    r"(?:mention|state|say|specify|contain|provide|include|describe|cover|give|explain|indicate"
+    r"|report|list)"
+    r"|(?:contains?|gives?|provides?|includes?)\s+no)\b",
+    re.IGNORECASE,
+)
+_CORRECTION = re.compile(r"\binstead\b|\bcontradict|\bthey (?:say|state|specify)\b", re.IGNORECASE)
+
+
+def claims_absence(text: str) -> bool:
+    return bool(_ABSENCE.search(text)) and not _CORRECTION.search(text)
 
 
 def _passing(statements, chunks) -> tuple[list[str], list[tuple[str, DraftStatement]]]:
     checked = code_check(statements, chunks)
-    failed = [s.text + CODE_FAILURE for s, c in zip(statements, checked, strict=True) if c is None]
-    passing = [c for c in checked if c is not None]
+    failed, passing = [], []
+    for s, c in zip(statements, checked, strict=True):
+        if c is None:
+            failed.append(s.text + CODE_FAILURE)
+        elif claims_absence(s.text):
+            failed.append(s.text + ABSENCE_FAILURE)
+        else:
+            passing.append(c)
     return failed, [(f"S{i}", s) for i, s in enumerate(passing, 1)]
 
 
@@ -1002,7 +1023,7 @@ class RewriteDecision(BaseModel):
 
 Trigger = Literal["zero_relevant", "no_support", "not_useful"]
 
-_TOKEN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.\-/]*[A-Za-z0-9])?")
+_TOKEN = re.compile(r"[^\W_](?:(?:[^\W_]|[.\-/])*[^\W_])?")  # any script's letters
 _SENTENCE_END = re.compile(r"[.?!]\s*$")
 
 

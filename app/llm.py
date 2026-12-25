@@ -68,6 +68,11 @@ class ProviderUnavailableError(RateLimitedError):
     """The circuit breaker is open for this model: nothing was sent (no request spent)."""
 
 
+class ProviderUnreachableError(RateLimitedError):
+    """The provider could not be reached at all (no internet, DNS, a refused connection), after
+    all retries. Not an outage: the circuit breaker stays closed (D-082)."""
+
+
 class NoApiKeyError(RuntimeError):
     """No API key is set (UI or environment): nothing was sent (D-066)."""
 
@@ -531,13 +536,33 @@ def provider_error(exc: BaseException, limit: int = 300) -> str:
     return redact(f"{head}: {text}")[:limit]
 
 
+def network_error(exc: BaseException) -> Literal["timeout", "connection"] | None:
+    """A failure below HTTP, so without a status: the call timed out, or the connection could
+    not be made or was dropped (D-082). LangChain passes the HTTP library's own exceptions on,
+    so the cause chain is searched for them; they are recognised by class name, because the
+    SDK's HTTP library is not one of this project's direct dependencies."""
+    seen: BaseException | None = exc
+    while seen is not None:
+        names = {c.__name__ for c in type(seen).__mro__}
+        if "ConnectTimeout" in names:  # never connected, so Google was not reached
+            return "connection"
+        if names & {"TimeoutException", "TimeoutError"}:
+            return "timeout"
+        if names & {"TransportError", "ConnectionError"}:
+            return "connection"
+        seen = seen.__cause__ or seen.__context__
+    return None
+
+
 def is_retryable(exc: Exception) -> bool:
     if isinstance(exc, StructuredOutputError):  # its text quotes the model's output (D-079)
         return False
-    code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
-    text = str(exc)
-    if code in (429, 500, 502, 503, 504):
+    status = provider_status(exc)
+    if status is not None:  # the status decides, never digits inside the message (D-082)
+        return status in (429, 500, 502, 503, 504)
+    if network_error(exc) is not None:
         return True
+    text = str(exc)
     return any(s in text for s in ("429", "RESOURCE_EXHAUSTED", "503", "UNAVAILABLE"))
 
 
@@ -650,7 +675,10 @@ class LLMClient:
         messages: Messages,
         prompt_version: str,
         label: str | None = None,
+        keep: Callable[[T], bool] | None = None,
     ) -> tuple[T, CallInfo]:
+        """One structured answer. An answer that `keep` refuses is returned but never saved, so
+        asking again sends a new request instead of repeating it (D-082)."""
         model = self.model_for(role)
         temperature = self.settings.temperature
         info = CallInfo(model=model, cached=False)
@@ -658,13 +686,14 @@ class LLMClient:
         key = cache_key(model, messages, temperature, schema, prompt_version)
         if self.settings.llm_cache_enabled:
             hit = self.cache_store.cache_get(key)
-            if hit:
-                response, inp, out = hit
+            saved = schema.model_validate_json(hit[0]) if hit else None
+            if hit and (keep is None or keep(saved)):
+                _, inp, out = hit
                 self.usage.record_cache_hit(model)
                 self.cache_hits += 1
                 info.cached, info.input_tokens, info.output_tokens = True, inp, out
                 _tally_call()
-                return schema.model_validate_json(response), info
+                return saved, info
 
         epoch = self._cache_epoch
         policy = _POLICY.get()  # after the cache lookup: a cached answer costs nothing (D-076)
@@ -754,7 +783,9 @@ class LLMClient:
                     if retryable:
                         # Only the setting's whole retry budget opens the breaker; a retry cut
                         # short by the deadline or a call that is never retried does not (D-076).
-                        opened = info.attempts > self.settings.max_llm_retries
+                        # No connection is not an outage: nothing to wait out (D-082).
+                        unreachable = network_error(exc) == "connection"
+                        opened = not unreachable and info.attempts > self.settings.max_llm_retries
                         if opened:
                             self._open_until[(counter, model)] = (
                                 self.clock.time() + self.settings.circuit_cooldown_seconds
@@ -764,7 +795,8 @@ class LLMClient:
                             if opened
                             else ""
                         )
-                        error = RateLimitedError(
+                        kind = ProviderUnreachableError if unreachable else RateLimitedError
+                        error = kind(
                             f"{model}: {provider_error(exc)} (gave up after "
                             f"{info.attempts} attempts{pause})"
                         )
@@ -792,7 +824,8 @@ class LLMClient:
             inp * self.settings.shadow_price_input_per_m
             + out * self.settings.shadow_price_output_per_m
         ) / 1e6
-        if self.settings.llm_cache_enabled and epoch == self._cache_epoch:
+        usable = keep is None or keep(parsed)
+        if self.settings.llm_cache_enabled and epoch == self._cache_epoch and usable:
             self.cache_store.cache_put(key, model, parsed.model_dump_json(), inp, out)
         _tally_call()
         return parsed, info

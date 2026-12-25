@@ -28,6 +28,7 @@ D060_FIELDS = {
     "verified_outcome",
     "verified_not_covered",
     "sub_questions",
+    "summaries_missing",  # D-082
     "answer_kind",
 }  # fmt: skip  (4.7, 4.8: global)
 D064_FIELDS = {"standalone_question"}  # Phase 5: the condensed question (global)

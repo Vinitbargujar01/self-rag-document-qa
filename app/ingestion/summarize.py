@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from app import prompts
 from app.ingestion.chunk import Chunk
 from app.llm import LLMClient
+from app.textnorm import escape_document_tags
 
 CHARS_PER_TOKEN = 4
 DEFAULT_BATCH_TOKENS = 6000
@@ -97,12 +98,15 @@ def summarize_document(
     if not chunks:
         return SummaryResult([], 0, 0)
     tags = {f"S{i + 1}": locator(c, kind) for i, c in enumerate(chunks)}
+    title = escape_document_tags(" ".join(title.split()))
     steps = sent = 0
     partial: list[tuple[str, list[str]]] = []
     for batch in plan_batches(chunks, max_calls, batch_tokens):
         passages = "\n\n".join(
             f"[S{i + 1}] ({locator_label(tags[f'S{i + 1}'])})\n{chunks[i].text}" for i in batch
         )
+        passages = escape_document_tags(passages)
+        shown = {f"S{i + 1}" for i in batch}
         out, info = llm.structured(
             "summarizer",
             SummaryOutput,
@@ -112,26 +116,34 @@ def summarize_document(
             ],
             prompts.SUMMARY_MAP_VERSION,
             label="summary map",
+            keep=lambda o, shown=shown: bool(_clean(o, shown)),
         )
         steps += 1
         sent += info.attempts  # this call's own requests; a cached answer is 0 (D-079)
-        partial.extend(_clean(out, {f"S{i + 1}" for i in batch}))
+        partial.extend(_clean(out, shown))
     final = partial
     if steps > 1 and partial:
         listing = "\n".join(f"- {text} [{', '.join(t)}]" for text, t in partial)
+        used = {t for _, ts in partial for t in ts}
         out, info = llm.structured(
             "summarizer",
             SummaryOutput,
             [
                 ("system", prompts.SUMMARY_REDUCE_SYSTEM),
-                ("human", prompts.SUMMARY_REDUCE_USER.format(title=title, sentences=listing)),
+                (
+                    "human",
+                    prompts.SUMMARY_REDUCE_USER.format(
+                        title=title, sentences=escape_document_tags(listing)
+                    ),
+                ),
             ],
             prompts.SUMMARY_REDUCE_VERSION,
             label="summary reduce",
+            keep=lambda o: bool(_clean(o, used)),
         )
         steps += 1
         sent += info.attempts
-        final = _clean(out, {t for _, ts in partial for t in ts})
+        final = _clean(out, used)
     sentences = []
     for text, ts in final:
         locs: list[dict] = []

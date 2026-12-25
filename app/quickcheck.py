@@ -23,6 +23,7 @@ from app.llm import (
     LLMClient,
     Messages,
     ProviderRequestError,
+    ProviderUnreachableError,
     RateLimitedError,
     call_policy,
 )
@@ -96,6 +97,8 @@ def error_hint(exc: Exception) -> str:
     if isinstance(exc, BudgetExceededError):
         return ("This key has reached its daily limit (it resets at midnight Pacific time). "
                 "Change the key in the sidebar or try again tomorrow.")  # fmt: skip
+    if isinstance(exc, ProviderUnreachableError):
+        return "The app could not reach Google. Check your internet connection and try again."
     if isinstance(exc, RateLimitedError):
         return "Google is busy right now. Try again in a few minutes."
     if isinstance(exc, ProviderRequestError):

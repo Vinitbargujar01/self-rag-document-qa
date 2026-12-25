@@ -41,7 +41,15 @@ from app.ingestion.service import (
     NotFoundError,
 )
 from app.ingestion.validate import UploadRejectedError
-from app.keys import KeyBusyError, KeyCheck, RedactingFilter, check_key, redact, remember
+from app.keys import (
+    KeyBusyError,
+    KeyCheck,
+    RedactingFilter,
+    check_key,
+    clean_record,
+    redact,
+    remember,
+)
 from app.llm import BudgetExceededError, NoApiKeyError, ProviderRequestError, RateLimitedError
 from app.quickcheck import quick_check_estimate, run_quick_check
 from app.storage.chats import ConversationNotFoundError
@@ -109,7 +117,8 @@ class KeyIn(BaseModel):
 
 
 def sse(event: str, data: dict) -> str:
-    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+    # ASCII only: a raw U+2028, U+2029 or U+0085 is a line break for the reader (D-082)
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
 def create_app(
@@ -426,10 +435,7 @@ class FileNameFilter(logging.Filter):
     (rule 21: nothing about a deleted document stays behind)."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        message = record.getMessage()
-        clean = _FILENAME_QUERY.sub(r"\1***", message)
-        if clean != message:
-            record.msg, record.args = clean, None
+        clean_record(record, lambda text: _FILENAME_QUERY.sub(r"\1***", text))
         return True
 
 

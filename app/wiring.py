@@ -31,7 +31,7 @@ from app.retrieval.live import (
     read_connection,
 )
 from app.retrieval.naive import load_chunks
-from app.retrieval.overview import OverviewPaths, service_summaries
+from app.retrieval.overview import OverviewPaths, missing_summaries, service_summaries
 from app.storage.chats import ChatStore
 
 log = logging.getLogger(__name__)
@@ -172,6 +172,7 @@ def build_app_services(
         min_score=settings.overview_min_score,
         margin=settings.overview_margin,
         per_doc=settings.overview_sentences_per_doc,
+        missing=missing_summaries(ingestion),
     )
     graph = build_graph(
         graph_deps_from_settings(

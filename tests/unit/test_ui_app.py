@@ -117,10 +117,16 @@ class FakeClient:
             yield kind, payload
 
 
-def run(client: FakeClient) -> AppTest:
+def run(client: FakeClient, view: str | None = None) -> AppTest:
     at = AppTest.from_file(SCRIPT, default_timeout=30)
     at.session_state["client"] = client
+    if view:
+        at.session_state["view"] = view
     return at.run()
+
+
+def run_docs(client: FakeClient) -> AppTest:
+    return run(client, "Documents")
 
 
 def texts(at: AppTest) -> str:
@@ -253,21 +259,21 @@ def test_a_deleted_document_citation_is_marked() -> None:
 
 
 def test_summarize_shows_its_maximum_and_is_off_without_a_key() -> None:
-    at = run(FakeClient(key_source="none"))
+    at = run_docs(FakeClient(key_source="none"))
     button = at.button(key="summarize_d1")
     assert "at most 8 requests" in button.label and button.disabled
 
 
 def test_summarize_calls_the_api_with_a_key() -> None:
     client = FakeClient(key_source="ui")
-    at = run(client)
+    at = run_docs(client)
     at.button(key="summarize_d1").click().run()
     assert ("summarize", "d1") in client.calls
 
 
 def test_delete_needs_a_confirmation() -> None:
     client = FakeClient(key_source="ui")
-    at = run(client)
+    at = run_docs(client)
     at.button(key="delete_d1").click().run()
     assert ("delete", "d1") not in client.calls
     at.checkbox(key="confirm_d1").check().run()
@@ -287,7 +293,7 @@ def test_a_server_that_is_down_is_explained() -> None:
 
 @pytest.mark.parametrize("status", ["skipped"])
 def test_a_summary_not_requested_is_called_not_made_yet(status) -> None:
-    at = run(FakeClient(key_source="ui"))
+    at = run_docs(FakeClient(key_source="ui"))
     assert "not made yet" in texts(at).lower()
 
 
@@ -296,7 +302,7 @@ def test_a_one_part_document_says_part() -> None:
         def documents(self, cid):
             return [{**super().documents(cid)[0], "chunks": 1}]
 
-    at = run(One(key_source="ui"))
+    at = run_docs(One(key_source="ui"))
     assert any("1 part," in e.label for e in at.expander)
 
 
@@ -335,7 +341,7 @@ def test_an_api_error_during_the_page_is_a_message_not_a_traceback() -> None:
         def report(self, doc_id):
             raise ApiError(404, "NotFoundError", "document not found")
 
-    at = run(Gone(key_source="ui"))
+    at = run_docs(Gone(key_source="ui"))
     assert not at.exception
     assert any("no longer exists" in str(e.value) for e in at.error)
 
@@ -399,7 +405,7 @@ def test_a_deleted_document_disappears_at_once() -> None:
             return super().delete_document(doc_id)
 
     client = Deleting(key_source="ui")
-    at = run(client)
+    at = run_docs(client)
     at.checkbox(key="confirm_d1").check().run()
     at.button(key="delete_d1").click().run()
     assert not any(b.key == "delete_d1" for b in at.button)
@@ -425,7 +431,7 @@ def test_an_empty_collection_name_is_explained() -> None:
 
 
 def test_a_report_is_shown_as_plain_lines() -> None:  # C1
-    at = run(FakeClient())
+    at = run_docs(FakeClient())
     shown = texts(at)
     assert "Status: ready" in shown and "Parts: 5" in shown
     assert "Summary: not made yet" in shown
@@ -455,7 +461,7 @@ def test_upload_files_reports_each_file_and_counts_successes() -> None:  # C2
 
 
 def test_the_upload_box_is_new_after_each_upload_round() -> None:  # C2
-    at = run(FakeClient())
+    at = run_docs(FakeClient())
     assert at.session_state["upload_round"] == 0
     at.session_state["upload_round"] = 1
     at.run()
@@ -507,7 +513,7 @@ def test_badge_rejects_unknown_colors() -> None:
 
 
 def test_stats_row_counts_documents_parts_and_ready() -> None:
-    at = run(FakeClient())
+    at = run_docs(FakeClient())
     metrics = {m.label: m.value for m in at.metric}
     assert metrics == {"Documents": "1", "Searchable parts": "5", "Ready": "1"}
 
@@ -524,7 +530,7 @@ def test_the_header_has_the_tagline() -> None:
 
 
 def test_documents_show_status_badges() -> None:
-    body = texts(run(FakeClient()))
+    body = texts(run_docs(FakeClient()))
     assert ":green-badge[:material/check_circle: Ready]" in body
     assert ":orange-badge[Summary not made yet]" in body
 
@@ -545,7 +551,6 @@ def test_answer_card_has_kind_confidence_and_source_chips() -> None:
     assert ":green-badge[:material/verified: Verified answer]" in body
     assert ":violet-badge[Confidence: medium]" in body
     assert ":gray-badge[:material/description: manual.docx, § Troubleshooting]" in body
-    assert ":gray-badge[Search]" in body  # the steps as small badges
 
 
 def test_a_deleted_source_chip_says_document_deleted() -> None:
@@ -712,7 +717,7 @@ def quick_button(at):
 
 def test_quick_check_button_shows_estimate_before_running() -> None:
     client = QuickCheckClient()
-    at = run(client)
+    at = run_docs(client)
     [button] = quick_button(at)
     assert "at most 61 requests" in button.label and "about 16" in button.label
     assert not [c for c in client.calls if c[0] == "quick_check"]  # nothing ran yet
@@ -724,14 +729,14 @@ def test_quick_check_button_shows_estimate_before_running() -> None:
 
 
 def test_quick_check_is_disabled_without_a_key() -> None:
-    at = run(QuickCheckClient(key_source="none"))
+    at = run_docs(QuickCheckClient(key_source="none"))
     [button] = quick_button(at)
     assert button.disabled
 
 
 def test_quick_check_asks_for_the_summary_first() -> None:
     client = QuickCheckClient(summary_status="skipped")
-    at = run(client)
+    at = run_docs(client)
     assert not quick_button(at)
     assert "Make the summary first" in texts(at)
     assert not [c for c in client.calls if c[0].startswith("quick_check")]  # not even the estimate
@@ -742,7 +747,7 @@ def test_a_failed_quick_check_shows_the_plain_message() -> None:
         def quick_check(self, doc_id):
             raise ApiError(503, "ProviderUnavailableError", "high demand", None)
 
-    at = run(Failing())
+    at = run_docs(Failing())
     quick_button(at)[0].click().run()
     assert "Google is busy right now" in texts(at)
 
@@ -767,7 +772,7 @@ def test_a_quick_check_with_no_rows_says_so() -> None:
         def quick_check(self, doc_id):
             return {"rows": []}
 
-    at = run(Empty())
+    at = run_docs(Empty())
     quick_button(at)[0].click().run()
     assert "No test questions could be written" in texts(at)
 
@@ -780,7 +785,7 @@ def test_an_error_row_shows_its_hint_first() -> None:
                               "hint": "Google is busy right now. Try again in a few minutes.",
                               "citations": []}]}  # fmt: skip
 
-    at = run(Errored())
+    at = run_docs(Errored())
     quick_button(at)[0].click().run()
     assert "Google is busy right now" in texts(at)
 
@@ -826,3 +831,146 @@ def test_a_too_short_key_is_not_blamed_on_google() -> None:
     at.sidebar.button(key="FormSubmitter:key_form-Check and use").click().run()
     shown = [str(e.value) for e in at.sidebar.error]
     assert "this is too short to be an API key" in shown[0] and "Google" not in shown[0]
+
+
+# ------------------------------------------- D-081: chat-first layout
+
+
+def shown_view(at: AppTest) -> str:
+    return "Documents" if at.metric else "Chat"
+
+
+def test_the_app_opens_on_chat_when_a_document_is_ready_else_on_documents() -> None:
+    class NoDocs(FakeClient):
+        def documents(self, cid):
+            return []
+
+    assert shown_view(run(FakeClient())) == "Chat"
+    assert shown_view(run(NoDocs())) == "Documents"
+
+
+def test_a_new_collection_opens_on_documents() -> None:
+    class PerCollection(FakeClient):
+        def documents(self, cid):
+            return super().documents(cid) if cid == "c1" else []
+
+    at = run(PerCollection())
+    assert shown_view(at) == "Chat"
+    at.sidebar.text_input(key="new_collection_name").input("Reports")
+    at.sidebar.button(key="FormSubmitter:new_collection-Create").click().run()
+    assert shown_view(at) == "Documents"
+
+
+def test_the_question_box_is_pinned_to_the_page_bottom_and_only_in_chat() -> None:
+    """Streamlit pins st.chat_input only when no container (a tab, a column) holds it."""
+    at = run(FakeClient(key_source="ui"))
+    assert not at.tabs
+    assert any(c is at.chat_input[0] for block in at._tree.children.values()
+               for c in block.children.values())  # a direct child of the page  # fmt: skip
+    assert not run_docs(FakeClient(key_source="ui")).chat_input
+
+
+def test_the_chosen_conversation_and_filter_survive_a_visit_to_documents() -> None:
+    client = FakeClient(key_source="ui")
+    at = run(client)
+    at.multiselect(key="doc_filter").select("d1").run()
+    at.selectbox(key="conversation").select_index(0).run()  # New conversation
+    at.session_state["view"] = "Documents"
+    at.run()
+    at.session_state["view"] = "Chat"
+    at.run()
+    assert at.multiselect(key="doc_filter").value == ["d1"]
+    # "" and not None: Streamlit shows None as "Choose an option", not "New conversation"
+    assert at.selectbox(key="conversation").value == ""
+
+
+def test_a_filter_from_another_collection_is_dropped() -> None:
+    at = run(FakeClient(key_source="ui"))
+    at.session_state["doc_filter"] = ["gone"]
+    at.run()
+    assert not at.exception and at.multiselect(key="doc_filter").value == []
+
+
+def test_the_switch_is_hidden_while_a_question_runs() -> None:
+    """Using it would stop the stream: the answer lost, its requests already spent."""
+    import streamlit as st
+
+    class MidQuestion(FakeClient):
+        def ask(self, conv_id, question, doc_ids=None):
+            yield "trace", TRACE[0]
+            st.stop()  # the page as it is while the question runs
+
+    at = run(MidQuestion(key_source="ui"))
+    assert len(at.segmented_control) == 1
+    at.chat_input[0].set_value("q").run()
+    assert not at.exception and not at.segmented_control
+    assert "Answering your question" in texts(at)
+
+    at = run(FakeClient(key_source="ui"))
+    at.chat_input[0].set_value("q").run()
+    assert len(at.segmented_control) == 1  # back once the answer is there
+
+
+def test_quotes_are_in_a_closed_section_and_sources_are_not_repeated() -> None:
+    cite = VERIFIED["citations"][0]
+    reply = {**VERIFIED, "citations": [cite, {**cite, "quote": "Second quote."}]}
+    at = run(FakeClient(key_source="ui", events=[("answer", reply)]))
+    at.chat_input[0].set_value("q").run()
+    [quotes] = [e for e in at.expander if e.label.startswith("Show quotes")]
+    assert not quotes.proto.expanded
+    assert any("Second quote" in c.value for c in quotes.caption)
+    chips = "\n".join(m.value for m in at.markdown)
+    assert chips.count(":gray-badge[:material/description: manual.docx") == 1
+
+
+def test_the_trace_uses_plain_names_and_seconds() -> None:
+    from app.ui.streamlit_app import trace_rows
+
+    rows = trace_rows([*TRACE, {"node": "is_use", "decision": "useful", "reason": "r",
+                                "duration_ms": 2.0, "tokens": 0, "cached": True}])  # fmt: skip
+    assert rows[2] == {"Step": "Checking every claim against its source",
+                       "Result": "fully supported", "Why": "r", "Time": "0.7 s",
+                       "Tokens": 500}  # fmt: skip
+    assert rows[3]["Time"] == "saved answer"
+
+
+def test_the_sidebar_forms_are_open_only_when_needed() -> None:
+    def is_open(at, start):
+        [e] = [e for e in at.sidebar.expander if e.label.startswith(start)]
+        return e.proto.expanded
+
+    new = run(FakeClient(collections=[]))
+    assert is_open(new, "Add an API key") and is_open(new, "New collection")
+    ready = run(FakeClient(key_source="ui"))
+    assert not is_open(ready, "Change the API key") and not is_open(ready, "New collection")
+
+
+STARTERS = 3
+
+
+def starters(at: AppTest) -> list:
+    return [b for b in at.button if (b.key or "").startswith("starter_")]
+
+
+def test_an_empty_chat_offers_questions_and_a_click_asks_one() -> None:
+    client = Recording(key_source="ui")
+    at = run(client)
+    assert len(starters(at)) == STARTERS
+    assert "Gemini requests" in texts(at)  # the cost is stated before the click
+    assert not [c for c in client.calls if c[0] == "ask"]
+    label = starters(at)[0].label
+    starters(at)[0].click().run()
+    assert [c[2] for c in client.calls if c[0] == "ask"] == [label]
+    assert not starters(at)
+    at.run()  # a rerun must not ask again
+    assert len([c for c in client.calls if c[0] == "ask"]) == 1
+
+
+def test_starter_questions_need_a_key_and_an_empty_chat() -> None:
+    assert all(b.disabled for b in starters(run(Recording())))
+    assert not starters(run(FeedbackClient()))  # this conversation has messages
+
+
+def test_chat_icons_are_material_not_the_default_colours() -> None:
+    at = run(FeedbackClient())
+    assert [m.avatar for m in at.chat_message] == [":material/person:", ":material/fact_check:"]

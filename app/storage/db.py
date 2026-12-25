@@ -262,7 +262,7 @@ class Database:
 def _fts_terms(query: str) -> list[str]:
     import re
 
-    return [t for t in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-_.]*", query) if len(t) > 1][:32]
+    return [t for t in re.findall(r"[^\W_][\w\-.]*", query) if len(t) > 1][:32]
 
 
 def now() -> float:

@@ -21,6 +21,7 @@ from app.textnorm import normalize_for_match
 log = logging.getLogger(__name__)
 
 DocKind = Literal["pdf", "docx", "md", "txt"]
+HEADING_MAX_CHARS = 200  # a longer "heading" is a paragraph in a heading style: kept as text
 
 
 @dataclass
@@ -200,6 +201,24 @@ def parse_pdf(path: Path, detect_tables: bool = True) -> ParseResult:
 # -------------------------------------------------------------------------- DOCX
 
 
+def _unwrap(body, qn) -> None:
+    """Puts the content of Word content controls (forms, templates) and tracked insertions in
+    their place, because python-docx skips both (D-082). A generated table of contents stays
+    out: it only repeats the headings."""
+    for control in list(body.iter(qn("w:sdt"))):
+        gallery = control.find(f"{qn('w:sdtPr')}/{qn('w:docPartObj')}/{qn('w:docPartGallery')}")
+        if gallery is not None and gallery.get(qn("w:val")) == "Table of Contents":
+            continue
+        content = control.find(qn("w:sdtContent"))
+        for child in list(content) if content is not None else []:
+            control.addprevious(child)
+        control.getparent().remove(control)
+    for inserted in list(body.iter(qn("w:ins"))):
+        for child in list(inserted):
+            inserted.addprevious(child)
+        inserted.getparent().remove(inserted)
+
+
 def parse_docx(path: Path) -> ParseResult:
     import docx
     from docx.oxml.ns import qn
@@ -213,6 +232,7 @@ def parse_docx(path: Path) -> ParseResult:
     page_hint = 1
     heading_count = 0
     table_count = 0
+    _unwrap(document.element.body, qn)
     for child in document.element.body.iterchildren():
         if child.tag == qn("w:p"):
             paragraph = Paragraph(child, document)
@@ -222,10 +242,12 @@ def parse_docx(path: Path) -> ParseResult:
             if not text:
                 continue
             style = (paragraph.style.name if paragraph.style is not None else "") or ""
-            if style == "Title":
+            short = len(text) <= HEADING_MAX_CHARS
+            if style == "Title" and short:
                 title = title or text
-                continue
-            match = re.fullmatch(r"Heading (\d)", style)
+                if text == title:
+                    continue  # any other shown title is kept as text
+            match = re.fullmatch(r"Heading (\d)", style) if short else None
             if match:
                 level = int(match.group(1))
                 while path_stack and path_stack[-1][0] >= level:
@@ -295,9 +317,12 @@ def parse_md(path: Path) -> ParseResult:
         if line.lstrip().startswith("```"):
             in_fence = not in_fence
         match = None if in_fence else _MD_HEADING.match(line)
-        body.append("" if match else line)
-        if match:
-            body[-1] = "\0" + line  # marker: heading line, handled below
+        if match and len(match.group(2)) > HEADING_MAX_CHARS:
+            match = None
+        if match and not match.group(2):  # "## " alone: a blank line
+            body.append("")
+        else:
+            body.append("\0" + line if match else line)  # marker: heading, handled below
     for start, end, group in _paragraphs(body):
         # a heading inside the group splits it; headings are single lines in practice
         chunk: list[str] = []

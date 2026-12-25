@@ -44,6 +44,8 @@ KIND_LABELS = {
     "timeout": "Took too long",
 }
 STYLE_PATH = Path(__file__).resolve().parent / "style.css"
+LOGO_PATH = STYLE_PATH.with_name("logo.svg")
+LOGO_ICON_PATH = STYLE_PATH.with_name("logo_icon.svg")  # shown while the sidebar is closed
 _MD_SPECIAL = re.compile(r"([\\`*_{}\[\]()#+\-!|<>~=$])")  # $ would start math
 _LIST_START = re.compile(r"^(\s*\d+)\.", re.MULTILINE)  # "1." would start a numbered list
 
@@ -118,6 +120,8 @@ def hint(err: ApiError) -> str:
     if err.status == 429:
         return ("This key has reached its daily limit (it resets at midnight Pacific time). "
                 "Change the key in the sidebar or try again tomorrow.")  # fmt: skip
+    if err.error == "ProviderUnreachableError":
+        return "The app could not reach Google. Check your internet connection and try again."
     if err.status == 503:
         return f"Google is busy right now ({err.message}). Try again in a few minutes."
     if err.status == 502 and err.provider_status in (400, 401, 403):
@@ -139,7 +143,7 @@ TAGLINE = "Every answer is checked against your files before you see it, with so
 
 
 def key_panel(client, key: dict):
-    st.sidebar.markdown("**:material/auto_awesome: Self-RAG**")
+    """Status always visible; the form is open only while there is no key (D-081)."""
     st.sidebar.header("API key")
     source, kid = key.get("source"), key.get("key_id")
     st.sidebar.markdown(
@@ -153,16 +157,21 @@ def key_panel(client, key: dict):
         st.sidebar.markdown(f"Using the key from .env (id `{kid}`).")
     else:
         st.sidebar.caption("No API key yet. Add one to ask questions.")
-    st.sidebar.caption(
-        "Each key gets its own daily budget. Two keys share Google's limit "
-        "unless they come from a different Google project."
-    )
-    with st.sidebar.form("key_form", clear_on_submit=True):
-        st.text_input(
-            "Gemini API key", type="password", key="api_key_input",
-            help="Checked with Google before use; kept only in the app server's memory.",
-        )  # fmt: skip
-        st.form_submit_button("Check and use", on_click=send_key, args=(client,))
+    usage_slot = st.sidebar.container()  # filled at the end of the run (show_usage)
+    has_key = source in ("ui", "env")
+    with st.sidebar.expander(
+        "Change the API key" if has_key else "Add an API key", expanded=not has_key
+    ):
+        with st.form("key_form", clear_on_submit=True, border=False):
+            st.text_input(
+                "Gemini API key", type="password", key="api_key_input",
+                help="Checked with Google before use; kept only in the app server's memory.",
+            )  # fmt: skip
+            st.form_submit_button("Check and use", on_click=send_key, args=(client,))
+        st.caption(
+            "Each key gets its own daily budget. Two keys share Google's limit "
+            "unless they come from a different Google project."
+        )
     if st.session_state.pop("key_ok", None):
         st.sidebar.success(f"The key works and is now in use (id {key.get('key_id')}).")
     if st.session_state.get("key_error"):
@@ -173,7 +182,7 @@ def key_panel(client, key: dict):
             st.rerun()
         except ApiError as err:
             st.sidebar.error(hint(err))
-    return st.sidebar.container()  # filled at the end of the run (show_usage)
+    return usage_slot
 
 
 def show_usage(client, slot) -> None:
@@ -185,6 +194,7 @@ def show_usage(client, slot) -> None:
                 slot.caption(
                     f"Requests today on this key: {row['requests_today']} of {row['budget']}"
                 )
+                slot.progress(min(row["requests_today"] / max(row["budget"], 1), 1.0))
     except ApiError as err:
         slot.caption(hint(err))
 
@@ -220,13 +230,17 @@ def collection_picker(client) -> dict | None:
         ids = [c["id"] for c in collections]
         if pending in ids:  # select a collection just created (before the widget exists)
             st.session_state["collection_idx"] = ids.index(pending)
+            st.session_state.pop("view", None)  # a new collection opens on Documents
         elif st.session_state.get("collection_idx", 0) >= len(ids):
             st.session_state["collection_idx"] = 0
         index = st.sidebar.selectbox(
             "Collection", range(len(names)), format_func=lambda i: names[i], key="collection_idx"
         )
         chosen = collections[index]
-    with st.sidebar.form("new_collection", clear_on_submit=True):
+    with (
+        st.sidebar.expander("New collection", expanded=not collections),
+        st.form("new_collection", clear_on_submit=True, border=False),
+    ):
         name = st.text_input("New collection name", key="new_collection_name")
         created = st.form_submit_button("Create")
     if created:
@@ -307,8 +321,16 @@ def upload_files(client, cid: str, files) -> tuple[list[tuple[str, str]], int]:
     return notes, ok
 
 
-def documents_tab(client, collection: dict, has_key: bool) -> None:
+def running_note(slot, what: str) -> None:
+    """Takes a pressed button's place while its requests run. A second press would restart the
+    page: the first result would be lost after its requests were spent (D-082)."""
+    slot.info(f"{what} Don't click anything else on this page until it is done, "
+              "or the result is lost.", icon=":material/hourglass_top:")  # fmt: skip
+
+
+def documents_view(client, collection: dict, docs: list[dict], has_key: bool) -> None:
     cid = collection["id"]
+    stats_row(docs)
     if note := st.session_state.pop("doc_note", None):
         st.success(note)
     for kind, text in st.session_state.pop("upload_notes", []):
@@ -327,7 +349,6 @@ def documents_tab(client, collection: dict, has_key: bool) -> None:
         for kind, text in notes:
             (st.success if kind == "success" else st.error)(text)
     st.button("Refresh status", key="refresh_docs")
-    docs = client.documents(cid)
     if not docs:
         st.info("No documents yet. Add files above; they are searchable as soon as they are ready.")
         return
@@ -343,18 +364,28 @@ def documents_tab(client, collection: dict, has_key: bool) -> None:
                 st.markdown(plain(line))
             if doc["status"] == "ready" and doc.get("summary_status") != "done":
                 most = client.summary_estimate(doc["id"])["max_requests"]
-                if st.button(
+                slot = st.empty()
+                if slot.button(
                     f"Summarize (at most {most} requests)", key=f"summarize_{doc['id']}",
                     disabled=not has_key,
                     help=None if has_key else "Add an API key first.",
                 ):  # fmt: skip
+                    running_note(slot, "Making the summary.")
                     try:
                         with st.spinner("Summarizing..."):
                             done = client.summarize(doc["id"])["summary_status"]
-                        st.session_state["doc_note"] = f"{plain(doc['file_name'])}: summary {done}."
-                        st.rerun()
+                        name = plain(doc["file_name"])
+                        if done == "done":
+                            st.session_state["doc_note"] = f"{name}: summary done."
+                        else:  # an HTTP 200 whose summary was not made (D-082)
+                            why = client.report(doc["id"]).get("summary_error") or done
+                            note = (f"{name}: the summary was not made ({plain(why)}). "
+                                    "Press Summarize again to retry.")  # fmt: skip
+                            st.session_state["upload_notes"] = [("error", note)]
                     except ApiError as err:
-                        st.error(hint(err))
+                        note = f"{plain(doc['file_name'])}: {hint(err)}"
+                        st.session_state["upload_notes"] = [("error", note)]
+                    st.rerun()  # shows the result and brings the button back
             quick_check_panel(client, doc, has_key)
             confirm = st.checkbox("Yes, delete this document", key=f"confirm_{doc['id']}")
             if st.button("Delete", key=f"delete_{doc['id']}"):
@@ -387,17 +418,23 @@ def quick_check_panel(client, doc: dict, has_key: bool) -> None:
         st.caption("Quick check needs a summary. Make the summary first.")
         return
     est = client.quick_check_estimate(doc["id"])
-    rows_key = f"qc_rows_{doc['id']}"
-    if st.button(
+    rows_key, error_key = f"qc_rows_{doc['id']}", f"qc_error_{doc['id']}"
+    slot = st.empty()
+    if slot.button(
         f"Quick check (at most {est['max_requests']} requests, about {est['typical_requests']})",
         key=f"quickcheck_{doc['id']}", disabled=not has_key,
         help=None if has_key else "Add an API key first.",
     ):  # fmt: skip
+        running_note(slot, "Running the quick check. This can take a few minutes.")
+        st.session_state.pop(rows_key, None)  # never an older result next to a new error
         try:
             with st.spinner("Writing test questions and answering them..."):
                 st.session_state[rows_key] = client.quick_check(doc["id"])["rows"]
         except ApiError as err:
-            st.error(hint(err))
+            st.session_state[error_key] = hint(err)
+        st.rerun()  # shows the result and brings the button back
+    if error := st.session_state.pop(error_key, None):
+        st.error(error)
     rows = st.session_state.get(rows_key)
     if rows is not None and not rows:
         st.info("No test questions could be written for this document.")
@@ -412,18 +449,13 @@ def quick_check_panel(client, doc: dict, has_key: bool) -> None:
 # ---------------------------------------------------------------------- chat
 
 
+AVATARS = {"user": ":material/person:", "assistant": ":material/fact_check:"}
 KIND_BADGES = {
     "verified": ("green", ":material/verified:"),
     "partial": ("orange", ":material/rule:"),
     "not_found": ("gray", ":material/search_off:"),
     "timeout": ("orange", ":material/hourglass_top:"),
 }
-STEP_SHORT = {
-    "condense": "Follow-up", "analyze_query": "Read", "chat_answer": "Document list",
-    "split_comparison": "Split", "retrieve": "Search", "is_relevant": "Relevance",
-    "generate_from_context": "Write", "is_sup": "Support check", "revise_answer": "Revise",
-    "is_use": "Usefulness", "rewrite_question": "Reword", "fallback": "Keep supported",
-}  # fmt: skip
 
 
 def _place(locator: str | None) -> str:
@@ -432,8 +464,25 @@ def _place(locator: str | None) -> str:
     return text[1:-1] if text.startswith("[") and text.endswith("]") else text
 
 
+def trace_rows(trace: list[dict]) -> list[dict]:
+    """The reflection trace as table rows a reader can follow (D-081): plain step names and
+    seconds. A cached step says so; a rate-limit wait has its own message above the table."""
+    return [
+        {
+            "Step": STEP_LABELS.get(e["node"], e["node"]),
+            "Result": str(e.get("decision") or "").replace("_", " "),
+            "Why": e.get("reason"),
+            "Time": "saved answer"
+            if e.get("cached")
+            else f"{(e.get('duration_ms') or 0) / 1000:.1f} s",
+            "Tokens": e.get("tokens"),
+        }
+        for e in trace
+    ]
+
+
 def source_chips(citations: list[dict]) -> list[str]:
-    """One badge per source; a deleted document's source says so (rule 19: escaped)."""
+    """One badge per different source; a deleted document's source says so (rule 19: escaped)."""
     chips = []
     for c in citations:
         place = _place(c.get("locator")) or c.get("file_name") or ""
@@ -441,7 +490,7 @@ def source_chips(citations: list[dict]) -> list[str]:
             chips.append(badge(f"{place} · document deleted", "red", ":material/link_off:", 64))
         else:
             chips.append(badge(place, "gray", ":material/description:", 64))
-    return chips
+    return list(dict.fromkeys(chips))
 
 
 FEEDBACK_INDEX = {"up": 1, "down": 0}  # st.feedback("thumbs") returns 1 for up, 0 for down
@@ -462,7 +511,7 @@ def save_feedback(client, message_id: str, key: str, previous: int | None = None
 
 def show_answer(reply: dict, client=None) -> None:
     """The answer card (Clean Pro, D-070): kind and confidence badges, the answer, source
-    chips with their quotes, the steps, then the full reflection trace; with a client and a
+    chips, then the quotes and the reflection trace in closed sections; with a client and a
     stored message id, a thumbs up or down saved with the answer (Phase 8, D-075)."""
     kind = reply.get("answer_kind")
     label = KIND_LABELS.get(kind, "Answer from the document list")
@@ -478,24 +527,28 @@ def show_answer(reply: dict, client=None) -> None:
         if citations:
             st.caption("Sources")
             badge_row(*source_chips(citations))
-            for c in citations:
-                if not c.get("deleted") and c.get("quote"):
-                    st.caption(plain(f'{c["locator"]} — "{c["quote"]}"'))
+        quoted = [c for c in citations if not c.get("deleted") and c.get("quote")]
+        if quoted:
+            with st.expander(f"Show quotes ({len(quoted)})", icon=":material/format_quote:"):
+                for c in quoted:
+                    st.caption(plain(f'{_place(c.get("locator"))} — "{c["quote"]}"'))
         trace = reply.get("trace") or []
-        if trace:
-            badge_row(*[badge(STEP_SHORT.get(e["node"], e["node"]), "gray") for e in trace])
         for e in [e for e in trace if (e.get("waited_s") or 0) > 0]:
             st.info(f"A rate limit slowed '{STEP_LABELS.get(e['node'], e['node'])}' by "
                     f"{e['waited_s']:.1f} s.")  # fmt: skip
         if trace:
             with st.expander("Reflection trace", icon=":material/account_tree:"):
                 st.dataframe(
-                    [{"step": e["node"], "decision": e.get("decision"),
-                      "reason": e.get("reason"), "ms": round(e.get("duration_ms") or 0),
-                      "tokens": e.get("tokens"), "cached": e.get("cached"),
-                      "waited s": e.get("waited_s")} for e in trace],
+                    trace_rows(trace),
                     hide_index=True,
-                )  # fmt: skip
+                    column_config={
+                        "Step": st.column_config.TextColumn(width=242),
+                        "Result": st.column_config.TextColumn(width=125),
+                        "Why": st.column_config.TextColumn(width=248),
+                        "Time": st.column_config.TextColumn(width=95),
+                        "Tokens": st.column_config.NumberColumn(width=70),
+                    },
+                )
         message_id = reply.get("id") or reply.get("message_id")
         if client is not None and message_id:
             key = f"feedback_{message_id}"
@@ -506,51 +559,79 @@ def show_answer(reply: dict, client=None) -> None:
             )  # fmt: skip
 
 
-def chat_tab(client, collection: dict, has_key: bool) -> None:
+STARTERS = (  # for any documents (rule 14)
+    "Which documents are in this collection?",
+    "What are the main points of these documents?",
+    "Which important dates and numbers do the documents mention?",
+)
+
+
+def ask_starter(text: str) -> None:
+    st.session_state["starter"] = text
+
+
+def starter_questions(has_key: bool) -> None:
+    """Three questions for an empty chat; a click asks one, so the cost is stated first."""
+    st.markdown("**Not sure where to start? Try one of these.**")
+    for i, text in enumerate(STARTERS):  # one per line: side by side the text is cut off
+        st.button(
+            text, key=f"starter_{i}", on_click=ask_starter, args=(text,), disabled=not has_key,
+            help=None if has_key else "Add an API key first.",
+        )  # fmt: skip
+    st.caption("A click asks the question right away. A question usually takes about 5 "
+               "Gemini requests, sometimes more.")  # fmt: skip
+
+
+def chat_view(client, collection: dict, all_docs: list[dict], has_key: bool) -> None:
     cid = collection["id"]
     convs = client.conversations(cid)
-    options = [None] + [c["id"] for c in convs]
+    options = [""] + [c["id"] for c in convs]  # "" = new; Streamlit shows None as "no choice"
     titles = {c["id"]: c["title"] for c in convs}
     pending = st.session_state.pop("pending_conversation", None)
     if pending is not None and pending in options:  # the conversation a question just started
         st.session_state["conversation"] = pending
     elif "conversation" not in st.session_state or st.session_state["conversation"] not in options:
-        st.session_state["conversation"] = options[1] if convs else None
-    conv_id = st.selectbox(
+        st.session_state["conversation"] = options[1] if convs else ""
+    left, right = st.columns(2)
+    conv_id = left.selectbox(
         "Conversation", options, key="conversation",
-        format_func=lambda c: "New conversation" if c is None else titles.get(c, c),
+        format_func=lambda c: titles.get(c, c) if c else "New conversation",
     )  # fmt: skip
     removed = next((c.get("removed_answers", 0) for c in convs if c["id"] == conv_id), 0)
     if removed:  # D-075: answers whose source document was deleted are gone, and we say so
         st.info(f"{removed} answer{'s' if removed != 1 else ''} removed: their source was deleted.")
-    docs = [d for d in client.documents(cid) if d["status"] == "ready"]
+    docs = [d for d in all_docs if d["status"] == "ready"]
     names = {d["id"]: d["file_name"] for d in docs}
-    picked = st.multiselect(
-        "Only these documents (leave empty for all)", list(names),
+    if "doc_filter" in st.session_state:  # drop documents deleted or of another collection
+        st.session_state["doc_filter"] = [d for d in st.session_state["doc_filter"] if d in names]
+    picked = right.multiselect(
+        "Documents to search", list(names), placeholder="All documents",
         format_func=lambda d: names[d], key="doc_filter",
     )  # fmt: skip
-    if conv_id:
-        for turn in client.messages(conv_id):
-            with st.chat_message(turn["role"]):
-                if turn["role"] == "user":
-                    st.markdown(plain(turn["content"]))
-                else:
-                    show_answer(turn, client)
+    turns = client.messages(conv_id) if conv_id else []
+    for turn in turns:
+        with st.chat_message(turn["role"], avatar=AVATARS.get(turn["role"])):
+            if turn["role"] == "user":
+                st.markdown(plain(turn["content"]))
+            else:
+                show_answer(turn, client)
     if not docs:
-        st.info("Upload a document first; then ask about it here.")
+        st.info("No document is ready yet. Add one under Documents, then ask about it here.")
+    elif not turns and not is_asking():
+        starter_questions(has_key)
     question = st.chat_input(
         "Ask about your documents" if has_key else "Add an API key in the sidebar to ask",
         disabled=not has_key, key="question",
-    )  # fmt: skip
+    ) or st.session_state.pop("starter", None)  # fmt: skip
     if not question:
         return
-    with st.chat_message("user"):
+    with st.chat_message("user", avatar=AVATARS["user"]):
         st.markdown(plain(question))
     try:
-        if conv_id is None:
+        if not conv_id:
             conv_id = client.start_conversation(cid, question)["id"]
             st.session_state["pending_conversation"] = conv_id  # follow-ups stay in it
-        with st.chat_message("assistant"):
+        with st.chat_message("assistant", avatar=AVATARS["assistant"]):
             status = st.status("Checking your documents...", expanded=True)
             reply, step, stopped = None, 0, False
             for kind, payload in client.ask(conv_id, question, picked or None):
@@ -581,10 +662,18 @@ def chat_tab(client, collection: dict, has_key: bool) -> None:
 
 
 def main() -> None:
+    try:
+        app_page()
+    finally:  # a starter that could not be asked must not be asked by a later click (D-082)
+        st.session_state.pop("starter", None)
+
+
+def app_page() -> None:
     st.set_page_config(page_title="Self-RAG documents", layout="wide")
     inject_style()
+    st.logo(str(LOGO_PATH), size="large", icon_image=str(LOGO_ICON_PATH))
     st.title("Ask your documents")
-    st.markdown(f":primary[{TAGLINE}]")
+    st.caption(TAGLINE)
     client = get_client()
     if client is None:
         st.error("The app server has not started yet (no token in the app folder).")
@@ -605,7 +694,7 @@ def main() -> None:
 
 
 def stats_row(docs: list[dict]) -> None:
-    """Three cards above the tabs: documents, searchable parts, documents ready."""
+    """Three cards at the top of Documents: documents, searchable parts, documents ready."""
     values = [("Documents", len(docs), ":material/description:"),
               ("Searchable parts", sum(d.get("chunks") or 0 for d in docs), ":material/segment:"),
               ("Ready", sum(d.get("status") == "ready" for d in docs),
@@ -614,11 +703,61 @@ def stats_row(docs: list[dict]) -> None:
         column.metric(label, value, border=True, icon=icon)
 
 
+VIEWS = {"Chat": ":material/forum: Chat", "Documents": ":material/folder_open: Documents"}
+
+
+def is_asking() -> bool:
+    """This run answers a question (typed, or a starter that was clicked)."""
+    return bool(st.session_state.get("question") or st.session_state.get("starter"))
+
+
+def keep_view() -> None:
+    """A click on the selected view clears the control; put the view back."""
+    if st.session_state.get("view") is None:
+        st.session_state["view"] = st.session_state.get("last_view", "Chat")
+
+
+def view_switch(slot) -> None:
+    slot.segmented_control(
+        "View", list(VIEWS), format_func=VIEWS.get, key="view",
+        on_change=keep_view, label_visibility="collapsed",
+    )  # fmt: skip
+
+
+def collection_page(client, collection: dict, has_key: bool) -> None:
+    """Chat or Documents (D-081). A switch and not st.tabs, because Streamlit pins the question
+    box to the bottom only outside containers. The switch reruns the page, which would stop a
+    running question after its requests were spent, so it is hidden until the answer is there."""
+    for name in ("view", "conversation", "doc_filter"):  # Streamlit forgets a widget not shown
+        if name in st.session_state:
+            st.session_state[name] = st.session_state[name]
+    docs = client.documents(collection["id"])
+    if st.session_state.get("view") not in VIEWS:
+        ready = any(d["status"] == "ready" for d in docs)
+        st.session_state["view"] = "Chat" if ready else "Documents"
+    view = st.session_state["last_view"] = st.session_state["view"]
+    slot = st.empty()
+    if view == "Documents":
+        view_switch(slot)
+        documents_view(client, collection, docs, has_key)
+        return
+    asking = is_asking()
+    if asking:
+        slot.caption("Answering your question. Documents is available again when it is done.")
+    else:
+        view_switch(slot)
+    try:
+        chat_view(client, collection, docs, has_key)
+    except ApiError as err:
+        st.error(hint(err))
+    if asking:
+        view_switch(slot)
+
+
 def page(client) -> None:
-    usage_slot = key_panel(client, client.key_status())
-    key = client.key_status()
-    has_key = key.get("source") != "none"
     collection = collection_picker(client)
+    usage_slot = key_panel(client, client.key_status())
+    has_key = client.key_status().get("source") != "none"
     if collection is None:
         st.markdown("**Getting started**")
         steps = [
@@ -633,12 +772,7 @@ def page(client) -> None:
                 st.caption(text)
         st.info("Create a collection in the sidebar to begin.")
     else:
-        stats_row(client.documents(collection["id"]))
-        documents, chat = st.tabs([":material/folder_open: Documents", ":material/forum: Chat"])
-        with documents:
-            documents_tab(client, collection, has_key)
-        with chat:
-            chat_tab(client, collection, has_key)
+        collection_page(client, collection, has_key)
     show_usage(client, usage_slot)
 
 

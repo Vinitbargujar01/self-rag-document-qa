@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,6 +36,8 @@ class OverviewPaths:
     min_score: float  # settings.overview_min_score
     margin: float  # settings.overview_margin
     per_doc: int  # settings.overview_sentences_per_doc
+    # names of the documents in scope that have no summary; None (runners) = not looked up
+    missing: Callable[[str, str, list[str] | None], list[str]] | None = None
 
 
 @dataclass(frozen=True)
@@ -72,6 +75,14 @@ def summary_record(doc: SummaryDoc, idx: int) -> ChunkRecord:
     )
 
 
+# The question points at the whole collection, not at one document (D-083).
+_WHOLE_COLLECTION = re.compile(
+    r"\b(these|those|all|my|our|the|both)\s+((of\s+)?(the|these|my|our)\s+)?(uploaded\s+)?"
+    r"(documents|docs|files|collection)\b|\beverything\b",
+    re.IGNORECASE,
+)
+
+
 def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
     na = math.sqrt(sum(x * x for x in a)) or 1.0
     nb = math.sqrt(sum(x * x for x in b)) or 1.0
@@ -103,7 +114,8 @@ def pick_summaries(
     per_doc: int,
 ) -> OverviewPick:
     """document: one clear best match; collection: the question names no document;
-    search: no summaries, or two documents match about equally (AQ28, D-060)."""
+    search: no summaries, or two documents match about equally (AQ28, D-060), unless the
+    question asks about all the documents: then it is the collection (D-083)."""
     docs = [d for d in docs if d.sentences]
     if not docs:
         return OverviewPick("search", [], "no document summaries are ready; lookup search")
@@ -112,10 +124,13 @@ def pick_summaries(
     best = order[0]
     second = scores[order[1]] if len(order) > 1 else -1.0
     shown = ", ".join(f"{docs[i].file_name} {scores[i]:.2f}" for i in order)
-    if scores[best] < min_score:
+    clear = scores[best] - second >= margin
+    whole = not clear and _WHOLE_COLLECTION.search(question)
+    if scores[best] < min_score or whole:
         records = [summary_record(d, i) for d in docs for i, _, _ in d.sentences[:per_doc]]
-        return OverviewPick("collection", records, f"collection: no document matches ({shown})")
-    if scores[best] - second >= margin:
+        why = "asks about all documents" if whole else "no document matches"
+        return OverviewPick("collection", records, f"collection: {why} ({shown})")
+    if clear:
         d = docs[best]
         records = [summary_record(d, i) for i, _, _ in d.sentences]
         return OverviewPick("document", records, f"document {d.file_name} ({shown})")
@@ -141,6 +156,22 @@ def service_summaries(service) -> LoadSummaries:
         return out
 
     return load
+
+
+def missing_summaries(service) -> Callable[[str, str, list[str] | None], list[str]]:
+    """The ready documents service_summaries leaves out, so an answer about the whole
+    collection can say what it does not cover (D-082)."""
+
+    def names(owner_id: str, collection_id: str, doc_ids: list[str] | None) -> list[str]:
+        return [
+            row["file_name"]
+            for row in service.list_documents(owner_id, collection_id)
+            if row["status"] == "ready"
+            and row.get("summary_status") != "done"
+            and (doc_ids is None or row["id"] in doc_ids)
+        ]
+
+    return names
 
 
 def sqlite_summaries(con) -> LoadSummaries:

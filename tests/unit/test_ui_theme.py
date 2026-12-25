@@ -121,3 +121,12 @@ def test_streamlit_upload_limit_matches_the_server() -> None:
     from app.config import get_settings
 
     assert config()["server"]["maxUploadSize"] * 1024 * 1024 == get_settings().max_file_bytes
+
+
+def test_the_logo_is_local_and_loads_nothing() -> None:
+    """D-081: a drawing in the repository; the SVG namespace is its only address."""
+    for name in ("logo.svg", "logo_icon.svg"):
+        svg = (STYLE.parent / name).read_text("utf-8")
+        assert svg.count("http") == 1 and 'xmlns="http://www.w3.org/2000/svg"' in svg
+        assert "href" not in svg and "<script" not in svg
+    assert "st.logo(" in APP.read_text("utf-8")

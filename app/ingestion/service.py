@@ -180,9 +180,16 @@ class IngestionService:
         checked = validate_with_timeout(filename, data, self.s)
         digest = hashlib.sha256(data).hexdigest()
         existing = self.db.one(
-            "SELECT id FROM documents WHERE collection_id = ? AND owner_id = ? AND sha256 = ?",
+            "SELECT id, status FROM documents WHERE collection_id = ? AND owner_id = ?"
+            " AND sha256 = ?",
             (collection_id, owner_id, digest),
         )
+        if existing and existing["status"] == "failed":  # the user is trying again (D-082)
+            self._end(
+                existing["id"], {"status": "queued", "attempts": 0, "error": None},
+                {"status": "processing", "error": None},
+            )  # fmt: skip
+            return UploadResult(existing["id"], "queued", checked.kind, checked.notes)
         if existing:
             return UploadResult(existing["id"], "duplicate", checked.kind, checked.notes)
         count = self.db.one(
@@ -263,6 +270,18 @@ class IngestionService:
                 (*fields.values(), now(), doc_id),
             )
 
+    def _end(self, doc_id: str, job: dict, doc: dict) -> None:
+        """The job's and the document's status in one transaction, so a stop in between can
+        never leave a finished job with a document that is still "processing" (D-082)."""
+        t = now()
+        with self.db.tx() as con:
+            for table, key, fields in (("jobs", "document_id", job), ("documents", "id", doc)):
+                sets = ", ".join(f"{k} = ?" for k in fields)
+                con.execute(
+                    f"UPDATE {table} SET {sets}, updated_at = ? WHERE {key} = ?",
+                    (*fields.values(), t, doc_id),
+                )
+
     def _load_chunks(self, doc_id: str) -> list[Chunk]:
         rows = self.db.query(
             "SELECT * FROM chunks WHERE document_id = ? ORDER BY chunk_index", (doc_id,)
@@ -303,8 +322,8 @@ class IngestionService:
                 message = (
                     "processing stopped too many times; delete the document and upload it again"
                 )
-                self._set_job(document_id, status="failed", error=message)
-                self._set_doc(document_id, status="failed", error=message)
+                failed = {"status": "failed", "error": message}
+                self._end(document_id, failed, failed)
                 return "failed"
             return doc["status"]
         self._set_job(document_id, status="running", attempts=job["attempts"] + 1, error=None)
@@ -340,31 +359,24 @@ class IngestionService:
         except Exception as exc:
             log.exception("job for document %s failed at step after '%s'", document_id, step)
             message = redact(f"{type(exc).__name__}: {exc}")[:500]
-            self._set_job(document_id, status="failed", error=message)
-            self._set_doc(document_id, status="failed", error=message)
+            failed = {"status": "failed", "error": message}
+            self._end(document_id, failed, failed)
             return "failed"
         # Indexed means searchable: the document is ready even if its summary isn't (D-034).
-        self._set_job(document_id, status="done")
+        ready = {"status": "ready", "parse_report": dumps(report)}
         if STEPS.index(step) >= STEPS.index("summarized"):
-            self._set_doc(document_id, status="ready", parse_report=dumps(report))
+            self._end(document_id, {"status": "done"}, ready)
             return "ready"
         if not self.auto_summarize:  # D-066: nothing is sent; the Summarize button asks
-            self._set_doc(
-                document_id,
-                status="ready",
-                parse_report=dumps(report),
-                summary_status="skipped",  # the documents CHECK allows no new status
-                summary_error="not requested",
-                summary_next_at=None,
-            )
+            ready |= {
+                "summary_status": "skipped",  # the documents CHECK allows no new status
+                "summary_error": "not requested",
+                "summary_next_at": None,
+            }
+            self._end(document_id, {"status": "done"}, ready)
             return "ready"
-        self._set_doc(
-            document_id,
-            status="ready",
-            parse_report=dumps(report),
-            summary_status="pending",
-            summary_next_at=self._now(),
-        )
+        ready |= {"summary_status": "pending", "summary_next_at": self._now()}
+        self._end(document_id, {"status": "done"}, ready)
         self.summarize_now(document_id, title=title, chunks=chunks)
         return "ready"
 
@@ -487,7 +499,9 @@ class IngestionService:
     def _step_parse_chunk(self, doc, report: dict) -> tuple[list[Chunk], str]:
         path = self.files.path(doc["owner_id"], doc["collection_id"], doc["stored_name"])
         parsed = parse_with_timeout(path, doc["kind"], self.s.parse_timeout_seconds)
-        title = parsed.title or doc["file_name"]
+        title = parsed.title
+        if not title or title == doc["stored_name"]:  # no title: never the random stored name
+            title = Path(doc["file_name"]).stem or doc["file_name"]
         chunks = self.chunker.chunk(doc["id"], title, parsed.blocks)
         report.update(
             {
@@ -543,6 +557,8 @@ class IngestionService:
         result = summarize_document(
             self.llm, title, doc["kind"], chunks, self.s.max_summary_map_calls
         )
+        if not result.sentences:  # a failed attempt, so Summarize stays available (D-082)
+            raise ValueError("the model gave no usable summary sentences")
         with self.db.tx() as con:
             con.execute("DELETE FROM summary_sentences WHERE document_id = ?", (doc["id"],))
             con.execute("DELETE FROM summaries WHERE document_id = ?", (doc["id"],))
@@ -582,11 +598,18 @@ class IngestionService:
         return meta
 
     def recover(self) -> int:
-        """After a crash: jobs left 'running' go back to 'queued'. Returns how many."""
+        """After a crash: jobs left 'running' go back to 'queued', and so do ended jobs whose
+        document still says 'processing' (left by versions before D-082). Returns how many."""
         rows = self.db.query("SELECT document_id FROM jobs WHERE status = 'running'")
         for r in rows:
             self._set_job(r["document_id"], status="queued")
-        return len(rows)
+        ended = self.db.query(
+            "SELECT j.document_id FROM jobs j JOIN documents d ON d.id = j.document_id"
+            " WHERE j.status IN ('done', 'failed') AND d.status = 'processing'"
+        )
+        for r in ended:
+            self._set_job(r["document_id"], status="queued", attempts=0)
+        return len(rows) + len(ended)
 
     def retry(self, owner_id: str, document_id: str) -> str:
         self._document(owner_id, document_id)
@@ -673,6 +696,9 @@ class IngestionService:
         doc = self._document(owner_id, document_id)
         cid = doc["collection_id"]
         self.vectors.delete_document(owner_id, cid, document_id)
+        # The file goes before the rows: if this fails, the document is still listed and the
+        # delete can be run again (D-082).
+        self.files.delete(owner_id, cid, doc["stored_name"])
         with self.db.tx() as con:
             con.execute(
                 "DELETE FROM chunks_fts WHERE document_id = ? AND owner_id = ?",
@@ -686,7 +712,6 @@ class IngestionService:
             con.execute(
                 "DELETE FROM documents WHERE id = ? AND owner_id = ?", (document_id, owner_id)
             )
-        self.files.delete(owner_id, cid, doc["stored_name"])
 
     # ------------------------------------------------- minimal search (for tests/demo)
     def vector_search(

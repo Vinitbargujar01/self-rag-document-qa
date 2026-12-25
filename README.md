@@ -5,7 +5,7 @@ documents, shows the passages it used, and says "not found" when the documents d
 the answer. It checks its own work before it answers: this is the Self-RAG idea, built as a
 [LangGraph](https://github.com/langchain-ai/langgraph) loop around Google Gemini.
 
-![The app showing an answer's source passage, the steps it took and the reflection trace](docs/images/app.png)
+![The app showing a verified answer with its source and the reflection trace, and the question box below](docs/images/app.png)
 
 ## What it does
 

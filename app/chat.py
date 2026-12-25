@@ -22,6 +22,10 @@ from app.storage.chats import ChatStore, Turn, history_window
 ChunkLookup = Callable[[str, Sequence[str]], dict[str, ChunkRecord]]  # (owner, ids) -> records
 TITLE_CHARS = 60
 SHOWN_KINDS = ("verified", "partial")  # answers whose verified statements are shown
+NOT_SUMMARIZED = (
+    "Not included, because they have no summary yet: {names}. Summarize them under Documents, "
+    "or ask about them by name."
+)
 
 
 class DocumentNotInCollectionError(ValueError):
@@ -77,6 +81,18 @@ def citations_from(state: GraphState, owner_id: str, lookup: ChunkLookup) -> lis
     return out
 
 
+def with_missing_summaries(state: GraphState) -> str:
+    """The answer; when it was built from document summaries, also which documents were left
+    out for having none (D-082). Written by code from the document list, not by the model."""
+    answer = state.get("answer") or ""
+    names = state.get("summaries_missing") or []
+    sources = [s for st in state.get("verified_statements") or [] for s in st.sources]
+    from_summaries = any((s.chunk_id or "").startswith("sum:") for s in sources)
+    if not names or not from_summaries or state.get("answer_kind") not in SHOWN_KINDS:
+        return answer
+    return f"{answer}\n\n{NOT_SUMMARIZED.format(names=', '.join(names))}"
+
+
 class ChatService:
     def __init__(
         self,
@@ -121,8 +137,8 @@ class ChatService:
         ChatReply) once both turns are stored. An error raises and stores nothing (rule 3)."""
         conv = self.store.conversation(owner_id, conversation_id)  # refuses another owner's
         collection_id = conv["collection_id"]
+        known = {d["id"]: d["file_name"] for d in self.list_documents(owner_id, collection_id)}
         if doc_ids is not None:
-            known = {d["id"] for d in self.list_documents(owner_id, collection_id)}
             unknown = [d for d in doc_ids if d not in known]
             if unknown:
                 raise DocumentNotInCollectionError(
@@ -154,7 +170,7 @@ class ChatService:
         standalone = out.get("standalone_question") or question
         citations = citations_from(out, owner_id, self.lookup)
         trace = [dict(e) for e in out.get("trace") or []]
-        answer = out.get("answer") or ""
+        answer = with_missing_summaries(out)
         stored = self.store.add_exchange_if_sources_exist(
             owner_id,
             conversation_id,
@@ -179,6 +195,7 @@ class ChatService:
             )  # fmt: skip
             return
         _, answer_seq = stored
+        self._scrub_deleted(owner_id, collection_id, known)
         yield (
             "reply",
             ChatReply(
@@ -193,3 +210,13 @@ class ChatService:
                 self.store.message_id(owner_id, conversation_id, answer_seq),
             ),
         )
+
+    def _scrub_deleted(self, owner_id: str, collection_id: str, before: dict[str, str]) -> None:
+        """A document deleted while the question ran was scrubbed before this answer was stored,
+        so its name is scrubbed again (D-082, rule 21). A delete after this check scrubs the
+        stored answer itself."""
+        left = {d["id"]: d["file_name"] for d in self.list_documents(owner_id, collection_id)}
+        still_used = {name.lower() for name in left.values()}
+        for doc_id, name in before.items():
+            if doc_id not in left and name.lower() not in still_used:
+                self.store.scrub_file_name(owner_id, collection_id, name)
