@@ -1,0 +1,48 @@
+# The offline checks on every push to main and every pull request (D-086).
+# No API key and no Gemini request: live tests are off by default (pyproject.toml).
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # actions are pinned to a commit, so a moved tag can't change what runs
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - name: Install (locked versions)
+        run: uv sync --frozen
+      - name: Lint and format
+        run: |
+          uv run --frozen ruff check --no-cache .
+          uv run --frozen ruff format --check .
+      - name: Spec unchanged
+        run: uv run --frozen python scripts/check_spec.py
+      - name: Embedding model from the cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/huggingface
+          key: bge-small-en-v1.5-${{ hashFiles('scripts/fetch_models.py', 'app/ingestion/embed.py') }}
+      - name: Download the embedding model if needed
+        run: uv run --frozen python scripts/fetch_models.py
+      - name: Offline tests
+        env:
+          HF_HUB_OFFLINE: "1"
+        run: uv run --frozen pytest -q
